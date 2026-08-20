@@ -1,0 +1,96 @@
+# ── ML Models & Weights ───────────────────────────────────────────────────────
+*.pt
+*.pth
+*.onnx
+*.engine
+*.trt
+*.plan
+*.bin
+*.tflite
+*.weights
+*.caffemodel
+*.prototxt
+*.h5
+*.pb
+*.pkl
+*.joblib
+models/
+weights/
+checkpoints/
+
+# ── Video & Media Files ───────────────────────────────────────────────────────
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.h264
+*.h265
+*.webm
+*.flv
+clips/
+recordings/
+frames/
+snapshots/
+outputs/
+
+# ── Datasets & Archives ───────────────────────────────────────────────────────
+datasets/
+data/
+dataset/
+raw_data/
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.rar
+*.7z
+
+# ── Training & Inference Runs ─────────────────────────────────────────────────
+runs/
+!runs/detect/merged-yolo26s/weights/best.pt
+
+# ── Python Cache & Build Artifacts ───────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+wheels/
+.installed.cfg
+
+# ── Virtual Environments ──────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+.venv
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# ── Logs & Debugging ──────────────────────────────────────────────────────────
+*.log
+logs/
+*.log.*
+
+# ── Testing & IDEs ────────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

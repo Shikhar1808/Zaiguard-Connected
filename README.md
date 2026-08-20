@@ -1,146 +1,120 @@
 # 🛡️ ZaiGuard — Integrated AI Surveillance & Alert System
 
-Welcome to the unified repository for **ZaiGuard**, an intelligent, multi-layer AI-powered surveillance and event filtering system.
+Welcome to the unified repository for **ZaiGuard**, an intelligent, multi-layer AI-powered surveillance, event detection, and middleware filtering system.
 
-This repository integrates two core components:
-1. **Zaiguard-Prototype**: The edge/node-side video ingestion, person detection (YOLOv8), tracking (ByteTrack), local schedule validation, and event deduplication pipeline.
-2. **ZAIgaurd-alert-engine**: The FastAPI-based central middleware service that runs central database persistence (PostgreSQL/TimescaleDB), in-memory rate limiting (Redis), and semantic suppression filtering (Qdrant).
-
----
-
-## 🏗️ System Architecture & Integration Flow
-
-```
-[ IP Camera / RTSP Feed ]
-          │
-          ▼
-┌──────────────────────────────────────────────┐
-│  Zaiguard-Prototype (Edge Node)              │
-│  • Reads camera stream (cv2.VideoCapture)    │
-│  • Runs YOLOv8 object detector               │
-│  • Tracks people (ByteTrack)                 │
-│  • unauth_access Classifier (Time schedule)  │
-│  • Deduplicator (Burst suppression)          │
-└──────────────────────┬───────────────────────┘
-                       │
-                       │ Confirmed Alert Candidate
-                       │ (non-blocking background thread)
-                       ▼
-┌──────────────────────────────────────────────┐
-│  ZaiGuard Alert Engine (FastAPI Service)     │
-│  • Layer 1: Sensitivity Gate (time/zone)     │
-│  • Layer 2: Metadata Enrichment              │
-│  • Layer 3: Redis Deduplication & Escalation  │
-│  • Layer 4A: Exact Rule Suppression (Postgres)│
-│  • Layer 4B: Semantic Suppression (Qdrant)   │
-│  • Layer 5: Alert Tiering & Dispatch         │
-└──────────────────────┬───────────────────────┘
-                       │
-                       ├─────────────────────────┐
-                       ▼                         ▼
-            ┌─────────────────────┐   ┌─────────────────────┐
-            │ PostgreSQL          │   │ Qdrant Vector DB    │
-            │ (alert_log          │   │ (dismissed_alerts   │
-            │ hypertable)         │   │ embeddings index)   │
-            └─────────────────────┘   └─────────────────────┘
-```
+This repository integrates three core components:
+1. **Zaiguard-Prototype**: Edge video ingestion (RTSP / USB webcams / files), deep learning object detection (**YOLO11s / YOLOv8 ONNX**), multi-target tracking (**ByteTrack**), local behavioral classifiers (**Unauthorized Access** and **Canine Threat / Overlap Detector**), deduplication, and OpenCV live preview HUD.
+2. **ZAIgaurd-alert-engine**: High-performance FastAPI-based middleware service that implements a 5-layer filtering pipeline: sensitivity threshold gating, metadata enrichment, in-memory rate-limiting (**Redis**), exact rule matching (**PostgreSQL**), semantic vector suppression (**Qdrant**), and priority tiering with background outbox workers.
+3. **dog-threat-detector-main**: Canine behavioral tracking subsystem containing fine-tuned model checkpoints (YOLO11s, YOLO26s), dataset preparation scripts, multi-model evaluation benchmarks, and standalone CLI threat detection.
 
 ---
 
-## 📌 Project Integration Status
+## 🏗️ System Architecture & Data Flow
 
-| Component | Status | Details |
+```
+[ Camera Stream / Video Feed ]
+              │
+              ▼
+┌──────────────────────────────────────────────────────────┐
+│  Zaiguard-Prototype (Edge Vision Node)                   │
+│  • Reads camera stream (cv2.VideoCapture)                │
+│  • Runs YOLO11s / YOLOv8 ONNX (Person & Dog detection)   │
+│  • Multi-target tracking (ByteTrack persistent IDs)      │
+│  • Classifiers:                                          │
+│    ├─► unauth_access (Access schedule time window)       │
+│    └─► dog_attack    (Kinematic lunge & overlap monitor) │
+│  • Deduplicator (Confidence + cooldown gating)           │
+│  • Live OpenCV Preview HUD with dynamic Risk Scores      │
+└────────────────────────────┬─────────────────────────────┘
+                             │ Confirmed Alert Candidate
+                             │ (non-blocking HTTP POST)
+                             ▼
+┌──────────────────────────────────────────────────────────┐
+│  ZAIgaurd-alert-engine (FastAPI Middleware Service)      │
+│  • Layer 1: Sensitivity Threshold Gate (time/zone rules) │
+│  • Layer 2: Metadata & Description Enrichment            │
+│  • Layer 3: Redis Deduplication & Confidence Escalation  │
+│  • Layer 4A: Exact Rule Suppression (PostgreSQL)         │
+│  • Layer 4B: Semantic Suppression (Qdrant Vector DB)     │
+│  • Layer 5: Alert Priority Tiering (CRITICAL/HIGH/MEDIUM)│
+│  • Outbox Background Worker (Async event publishing)     │
+└────────────────────────────┬─────────────────────────────┘
+                             │
+                             ├──────────────────────────┐
+                             ▼                          ▼
+                  ┌──────────────────────┐   ┌──────────────────────┐
+                  │ PostgreSQL (Port 5433│   │ Qdrant (Port 6333)   │
+                  │ (alerts & outbox)    │   │ (semantic vectors)   │
+                  └──────────────────────┘   └──────────────────────┘
+```
+
+---
+
+## 📌 Feature Matrix
+
+| Feature | Status | Details |
 |---|---|---|
-| **Multi-Camera Ingestion** | ✅ Complete | Ingests RTSP, webcam, HTTP streams, or video files with auto-fallback. |
-| **YOLOv8 ONNX Backbone** | ✅ Complete | Runs YOLOv8 detections using ONNX Runtime with CUDA GPU/CPU fallback. |
-| **ByteTrack Tracking** | ✅ Complete | Tracks people across frames with stable IDs. |
-| **Re-ID Model Extraction** | 🚫 Removed | Removed the redundant local ONNX Re-ID appearance embedding extractor to align with the active integration (the Alert Engine automatically generates 384-d semantic embeddings from description text). |
-| **Schedule Verification** | ✅ Complete | Validates camera violations based on schedules defined in `config/schedules.yaml`. |
-| **Edge Deduplication** | ✅ Complete | Local confidence + camera cooldown gates prevent burst events from overloading the API. |
-| **5-Layer Central Pipeline** | ✅ Complete |central filter funnel (Layer 1 Sensitivity, Layer 2 Enrichment, Layer 3 Redis Dedup, Layer 4 postgres/qdrant, Layer 5 tiering). |
-| **Daily Rotating Logs** | ✅ Complete | Log files rotate daily at midnight with a 30-day backup retention. |
-| **Automated Test Coverage** | ✅ Complete | Both folders feature comprehensive pytest suites verifying core pipeline logic. |
+| **Multi-Camera Ingestion** | ✅ Complete | RTSP, USB webcam, HTTP stream, or video loop with automated fallback chain. |
+| **YOLO11s ONNX Backbone** | ✅ Complete | High-accuracy detection for persons and dogs with CUDA GPU / CPU fallback. |
+| **Animal Class Normalization** | ✅ Complete | Maps quadruped classes (cat, cow, horse, sheep) to dog so street dogs are never missed. |
+| **ByteTrack Tracking** | ✅ Complete | Tracks people and dogs with persistent track IDs across frames. |
+| **Unauthorized Access Classifier** | ✅ Complete | Validates camera violations based on schedules in `config/schedules.yaml`. |
+| **Dog Threat & Overlap Classifier** | ✅ Complete | Real-time acceleration surge (>8 px/frame²), thrashing variance (>0.03), and 35px proximity risk scoring (0-100). |
+| **Edge Deduplication** | ✅ Complete | Local confidence and camera cooldown gates suppress burst alarms. |
+| **5-Layer Central Middleware** | ✅ Complete | Full funnel (Sensitivity, Enrichment, Redis Dedup, PostgreSQL/Qdrant suppression, Tiering). |
+| **Live OpenCV Preview HUD** | ✅ Complete | Real-time `PERSONS: X  DOGS: Y` counter, multi-color bounding boxes, and dynamic Risk Scores. |
+| **Automated Test Coverage** | ✅ Complete | **44/44** Prototype tests + **51/51** Alert Engine tests passing (100%). |
 
 ---
 
 ## ⚙️ Quick Start Setup
 
-### Step 1: Clone the Repository & Configure Subprojects
-
-Ensure you have **Python 3.10 to 3.12**, **uv** (for Python package management), and **Docker Desktop** installed.
-
-#### Configure the Alert Engine (`ZAIgaurd-alert-engine`)
-1. Open a terminal and navigate to the alert engine folder:
-   ```bash
-   cd ZAIgaurd-alert-engine
-   ```
-2. Set up the virtual environment:
-   ```bash
-   python -m venv z_env
-   z_env\Scripts\activate
-   pip install -r requirements.txt
-   ```
-3. Copy the environment file template:
-   ```bash
-   copy .env.example .env
-   ```
-
-#### Configure the Prototype (`Zaiguard-Prototype`)
-1. Open a second terminal and navigate to the prototype folder:
-   ```bash
-   cd Zaiguard-Prototype
-   ```
-2. Synchronize dependencies using `uv`:
-   ```bash
-   uv sync
-   ```
-
----
-
-## 🚀 Running the Integrated System
-
-### 1. Start Database and Caching Infrastructure
-In the `ZAIgaurd-alert-engine` folder:
-```bash
+### Step 1: Start Infrastructure Containers (Docker)
+In `ZAIgaurd-alert-engine`:
+```powershell
+cd ZAIgaurd-alert-engine
 docker compose up -d
 ```
-*This starts PostgreSQL, Redis, and Qdrant containers.*
+*Port mappings:* PostgreSQL on `5433`, Redis on `6381`, Qdrant on `6333`.
 
-### 2. Start the Alert Engine REST API
-Within the `ZAIgaurd-alert-engine` folder (ensure the virtual environment `z_env` is active):
-```bash
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
-```
-*Access the Swagger API documentation at: http://localhost:8000/docs.*
-
-### 3. Start the Video Analytics Pipeline
-In the `Zaiguard-Prototype` folder:
-```bash
-uv run main.py
-```
-*This launches the multi-camera pipeline, opens a live preview window, and starts detecting/tracking violations and pushing alert events to the central API.*
-
----
-
-## 🧪 Verification & Testing
-
-### Test Suite: Alert Engine
-To verify the central 5-layer pipeline:
-```bash
+### Step 2: Start the Alert Engine Backend
+```powershell
 cd ZAIgaurd-alert-engine
-z_env\Scripts\pytest tests/
+.\z_env\Scripts\activate
+uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-### Test Suite: Prototype
-To verify edge analytics and client dispatch:
-```bash
+### Step 3: Start the Edge Prototype
+In a separate terminal:
+```powershell
 cd Zaiguard-Prototype
-uv run pytest tests/
+.\.venv\Scripts\activate
+python main.py
 ```
+*(Use `python main.py --no-preview` if running headless without GUI).*
 
 ---
 
-## 📂 Repository Documentation Guide
-* **[INTEGRATION_GUIDE.md](file:///c:/Users/saxen/Desktop/work/capstone/newMix/INTEGRATION_GUIDE.md)**: Deep dive into the integration protocol, schema versioning, and client configuration.
-* **[Zaiguard-Prototype/remainingShikhar.md](file:///c:/Users/saxen/Desktop/work/capstone/newMix/Zaiguard-Prototype/remainingShikhar.md)**: Task list tracker detailing completed items and future tasks.
-* **[Zaiguard-Prototype/FUTURE_IMPLEMENTATION_GUIDE.md](file:///c:/Users/saxen/Desktop/work/capstone/newMix/Zaiguard-Prototype/FUTURE_IMPLEMENTATION_GUIDE.md)**: Architectural guide for upcoming features (dashboard, storage adapters, federated learning).
+## 📁 Repository Structure
+
+```
+newMix/
+├── Zaiguard-Prototype/       # Edge vision pipeline & classifiers
+│   ├── classifiers/          # unauth_access.py, dog_threat.py
+│   ├── config/               # cameras.yaml, thresholds.yaml, schedules.yaml
+│   ├── inference/            # backbone.py (YOLO ONNX + ByteTrack)
+│   ├── ingestion/            # rtsp_reader.py, frame_sampler.py
+│   ├── postproc/             # preview.py, deduplicator.py, alerter.py
+│   └── tests/                # 44 automated unit tests
+├── ZAIgaurd-alert-engine/    # 5-layer FastAPI middleware
+│   ├── config/               # database.py, settings.py, logging.py
+│   ├── layers/               # threshold_gate, enrichment, suppression, tiering
+│   ├── models/               # schemas & DB models
+│   └── tests/                # 51 unit & integration tests
+├── dog-threat-detector-main/ # Dog threat standalone scripts, models & benchmarks
+│   ├── detect_threat.py      # Standalone threat detector CLI
+│   ├── yolo11s.pt / .onnx   # Fine-tuned detection weights
+│   └── yolo26s.pt / .onnx   # Fine-tuned detection weights
+├── zaiguard_system_dfd_diagrams.drawio # 4-page Draw.io DFD system diagrams
+└── README.md                 # Master documentation
+```

@@ -19,6 +19,7 @@ from __future__ import annotations
 import threading
 import time
 
+from classifiers.dog_threat import DogThreatClassifier
 from classifiers.unauth_access import UnauthAccessClassifier
 from core.config_loader import AppConfig
 from core.logger import log
@@ -69,7 +70,9 @@ class Pipeline:
         self.runner.register(
             UnauthAccessClassifier(cfg.schedules, cfg.thresholds)
         )
-        # self.runner.register(ViolenceClassifier(...))
+        self.runner.register(
+            DogThreatClassifier(cfg.thresholds)
+        )
 
         self.dedup = Deduplicator(
             in_queue=bus.alert_candidates,
