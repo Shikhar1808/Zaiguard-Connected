@@ -8,8 +8,7 @@ app:
   retention_days: 30            # auto-delete clips/alerts older than N days (0 = disabled)
 
 thresholds:
-  # ── backbone ───────────────────────────────────────────────────────────────
-  backbone_model: models/onnx/yolov8n.onnx
+  backbone_model: models/onnx/yolo26s.onnx   # High-accuracy YOLO26s detector fine-tuned for dog & human tracking
   backbone_input_size: [640, 640]
   backbone_conf: 0.40       # minimum detection confidence to keep a box
   backbone_nms_iou: 0.45
@@ -41,6 +40,14 @@ thresholds:
   # Raise to require higher certainty before persisting to disk / storage.
   unauth_min_confidence: 0.50
 
+  # ── dog_attack / canine threat detector ────────────────────────────────────
+  dog_attack_accel_threshold: 10.0      # velocity spike threshold (px/frame^2) — lunges
+  dog_attack_ar_var_threshold: 0.03     # aspect ratio variance (thrashing) threshold
+  dog_attack_min_frames: 2              # triggers quickly within 2 frames
+  dog_attack_score: 0.40                # minimum fraction of window indicating threat
+  dog_attack_cooldown_s: 10.0           # per-track cooldown in seconds
+  dog_attack_global_cooldown_s: 5.0     # per-camera cooldown in seconds
+  dog_attack_min_confidence: 0.45       # minimum confidence for deduplicator persistence
   # ── clip / snapshot settings ─────────────────────────────────────────────────
   clip_fps: 5                    # frames saved per second in clip
   clip_pre_s: 3                  # seconds of pre-alert buffer kept per camera
@@ -57,6 +64,11 @@ extensions:
     enabled: true
     url: "http://localhost:8000"
     timeout_s: 5
+  federated:
+    enabled: true
+    server_url: "localhost:8080"
+    node_id: "laptop_01"
+    head_model: "models/fl/canine_threat_head.pt"
 
 #   classifiers:
 #     violence:

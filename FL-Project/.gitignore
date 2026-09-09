@@ -1,11 +1,57 @@
 # Python-generated files
 __pycache__/
-*.py[oc]
+*.py[cod]
+*$py.class
+*.pyo
 build/
 dist/
 wheels/
-*.egg-info
+*.egg-info/
+*.zip
 
 # Virtual environments
-.venv
-data
+.venv/
+.venv*
+venv/
+env/
+
+# ML models, checkpoints & weights
+*.pt
+*.pth
+*.onnx
+*.weights
+*.pkl
+*.joblib
+*.bin
+*.safetensors
+models/
+weights/
+checkpoints/
+fl_rounds/
+aggregated_weights/
+client_updates/
+
+# Data & media
+data/
+datasets/
+*.mp4
+*.avi
+*.npy
+*.npz
+
+# Logs & testing
+*.log
+logs/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Environment & IDE
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

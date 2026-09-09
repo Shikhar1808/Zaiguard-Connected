@@ -2,9 +2,11 @@
 
 Welcome to the unified repository for **ZaiGuard**, an intelligent, multi-layer AI-powered surveillance and event filtering system.
 
-This repository integrates two core components:
-1. **Zaiguard-Prototype**: The edge/node-side video ingestion, person detection (YOLOv8), tracking (ByteTrack), local schedule validation, and event deduplication pipeline.
-2. **ZAIgaurd-alert-engine**: The FastAPI-based central middleware service that runs central database persistence (PostgreSQL/TimescaleDB), in-memory rate limiting (Redis), and semantic suppression filtering (Qdrant).
+This repository integrates four core components:
+1. **Zaiguard-Prototype**: Edge video ingestion (RTSP / USB webcams / files), deep learning object detection (**YOLO26s / YOLO11s ONNX**), multi-target tracking (**ByteTrack**), local behavioral classifiers (**Unauthorized Access** and **Canine Threat / Overlap Detector**), deduplication, and OpenCV live preview HUD.
+2. **FL-Project**: Scalable, cross-device Federated Learning system using **Flower (`flwr`)** and **PyTorch**, supporting multi-laptop coordinator-client network, local dataset ingestion, and a non-IID edge mimicry engine.
+3. **ZAIgaurd-alert-engine**: High-performance FastAPI-based middleware service that implements a 5-layer filtering pipeline: sensitivity threshold gating, metadata enrichment, in-memory rate-limiting (**Redis**), exact rule matching (**PostgreSQL**), semantic vector suppression (**Qdrant**), and priority tiering with background outbox workers.
+4. **dog-threat-detector-main**: Canine behavioral tracking subsystem containing fine-tuned model checkpoints (YOLO26s, YOLO11s), dataset preparation scripts, multi-model evaluation benchmarks, and standalone behavioral analysis.
 
 ---
 
@@ -47,19 +49,57 @@ This repository integrates two core components:
 
 ---
 
+## 📁 Repository Structure
+
+```
+newMix/
+├── Zaiguard-Prototype/       # Edge vision pipeline & classifiers
+│   ├── classifiers/          # unauth_access.py, dog_threat.py
+│   ├── config/               # cameras.yaml, thresholds.yaml, schedules.yaml
+│   ├── federated/            # fl_bridge.py (live feature buffer & hot-reload)
+│   ├── inference/            # backbone.py (YOLO ONNX + ByteTrack)
+│   ├── ingestion/            # rtsp_reader.py, frame_sampler.py
+│   ├── models/onnx/          # yolo26s.onnx, yolo11s.onnx
+│   ├── postproc/             # preview.py, deduplicator.py, alerter.py
+│   └── tests/                # Automated unit and integration tests
+├── FL-Project/               # Scalable cross-device Federated Learning hub
+│   ├── src/fl/               # models.py, dataset.py, mimic.py, fl_client.py, fl_server.py
+│   ├── configs/              # fl_config.yaml
+│   ├── run_fl_server.py      # Coordinator launch script with LAN IP discovery
+│   ├── run_fl_client.py      # Edge client node launch script
+│   ├── export_laptop_package.py # Standalone zip bundler for Laptop 2
+│   └── tests/                # Unit and multi-process simulation tests
+├── ZAIgaurd-alert-engine/    # 5-layer FastAPI middleware
+│   ├── config/               # database.py, settings.py, logging.py
+│   ├── feedback/             # handler.py (operator confirm/dismiss active learning)
+│   ├── layers/               # threshold_gate, enrichment, suppression, tiering
+│   ├── models/               # schemas & DB models
+│   └── tests/                # Unit & integration tests
+├── dog-threat-detector-main/ # Dog threat benchmarks, datasets & weights
+│   ├── yolo26s.pt / .onnx   # Fine-tuned detection weights
+│   ├── yolo11s.pt / .onnx   # Fine-tuned detection weights
+│   └── model_comparison_report_v2.txt # Benchmark reports
+├── zaiguard_system_dfd_diagrams.drawio # Draw.io DFD system diagrams
+└── README.md                 # Master documentation
+```
+
+---
+
 ## 📌 Project Integration Status
 
 | Component | Status | Details |
 |---|---|---|
-| **Multi-Camera Ingestion** | ✅ Complete | Ingests RTSP, webcam, HTTP streams, or video files with auto-fallback. |
-| **YOLOv8 ONNX Backbone** | ✅ Complete | Runs YOLOv8 detections using ONNX Runtime with CUDA GPU/CPU fallback. |
-| **ByteTrack Tracking** | ✅ Complete | Tracks people across frames with stable IDs. |
-| **Re-ID Model Extraction** | 🚫 Removed | Removed the redundant local ONNX Re-ID appearance embedding extractor to align with the active integration (the Alert Engine automatically generates 384-d semantic embeddings from description text). |
-| **Schedule Verification** | ✅ Complete | Validates camera violations based on schedules defined in `config/schedules.yaml`. |
-| **Edge Deduplication** | ✅ Complete | Local confidence + camera cooldown gates prevent burst events from overloading the API. |
-| **5-Layer Central Pipeline** | ✅ Complete |central filter funnel (Layer 1 Sensitivity, Layer 2 Enrichment, Layer 3 Redis Dedup, Layer 4 postgres/qdrant, Layer 5 tiering). |
-| **Daily Rotating Logs** | ✅ Complete | Log files rotate daily at midnight with a 30-day backup retention. |
-| **Automated Test Coverage** | ✅ Complete | Both folders feature comprehensive pytest suites verifying core pipeline logic. |
+| **Multi-Camera Ingestion** | ✅ Complete | RTSP, USB webcam, HTTP stream, or video loop with automated fallback chain. |
+| **YOLO26s & YOLO11s ONNX Backbone** | ✅ Complete | High-accuracy detection for persons and dogs with CUDA GPU / CPU fallback. |
+| **Animal Class Normalization** | ✅ Complete | Maps quadruped classes (cat, cow, horse, sheep) to dog so street dogs are never missed. |
+| **ByteTrack Tracking** | ✅ Complete | Tracks people and dogs with persistent track IDs across frames. |
+| **Unauthorized Access Classifier** | ✅ Complete | Validates camera violations based on schedules in `config/schedules.yaml`. |
+| **Dog Threat & Overlap Classifier** | ✅ Complete | Real-time acceleration surge (>10 px/frame²), thrashing variance (>0.03), and 35px proximity risk scoring (0-100). |
+| **Cross-Device Federated Learning** | ✅ Complete | Flower FedAvg multi-laptop network, local dataset ingestion, and non-IID edge mimicry engine. |
+| **Edge Deduplication** | ✅ Complete | Local confidence and camera cooldown gates suppress burst alarms. |
+| **5-Layer Central Middleware** | ✅ Complete | Full funnel (Sensitivity, Enrichment, Redis Dedup, PostgreSQL/Qdrant suppression, Tiering). |
+| **Live OpenCV Preview HUD** | ✅ Complete | Real-time `PERSONS: X  DOGS: Y` counter, multi-color bounding boxes, and dynamic Risk Scores. |
+| **Automated Test Coverage** | ✅ Complete | **44/44** Prototype + **51/51** Alert Engine + **6/6** FL tests passing (100%). |
 
 ---
 
@@ -94,6 +134,26 @@ Ensure you have **Python 3.10 to 3.12**, **uv** (for Python package management),
    ```bash
    uv sync
    ```
+
+### Step 4: Start Cross-Device Federated Learning
+
+**On Laptop 1 (Host / Coordinator):**
+```powershell
+cd FL-Project
+.\.venv\Scripts\activate
+python run_fl_server.py --rounds 5 --min-clients 2
+```
+
+In a separate terminal on Laptop 1:
+```powershell
+python run_fl_client.py --server 127.0.0.1:8080 --client-id laptop-01
+```
+
+**On Laptop 2 (Client Node):**
+Run `python export_laptop_package.py` on Laptop 1 to generate `zaiguard_fl_client_node.zip`. Copy to Laptop 2, extract, and connect:
+```powershell
+python run_fl_client.py --server <LAPTOP_1_IP>:8080 --client-id laptop-02
+```
 
 ---
 

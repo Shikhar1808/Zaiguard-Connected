@@ -1,0 +1,144 @@
+# ==============================================================================
+# Zaiguard / newMix Root Gitignore
+# ==============================================================================
+
+# ── ML Models, Weights & Checkpoints ──────────────────────────────────────────
+*.pt
+*.pth
+*.onnx
+*.engine
+*.trt
+*.plan
+*.trt.cache
+*.pb
+*.h5
+*.bin
+*.safetensors
+*.tflite
+*.caffemodel
+*.prototxt
+*.weights
+*.pkl
+*.joblib
+
+# Model & checkpoint directories
+models/
+weights/
+checkpoints/
+.model_cache/
+trt_cache/
+
+# Federated Learning artifacts
+fl_rounds/
+aggregated_weights/
+client_updates/
+
+# ── Datasets, Video & Media Data ──────────────────────────────────────────────
+*.mp4
+*.avi
+*.mkv
+*.mov
+*.h264
+*.h265
+*.ts
+*.webm
+*.npy
+*.npz
+
+clips/
+recordings/
+frames/
+snapshots/
+tmp_frames/
+data/
+datasets/
+calibration/
+zone_masks/
+
+# Alert / event output artifacts
+alerts/
+events/
+outputs/
+
+# ── Python & Packaging ─────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.Python
+*.egg
+*.egg-info/
+*.zip
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+.installed.cfg
+MANIFEST
+
+# ── Virtual Environments ───────────────────────────────────────────────────────
+.venv/
+.venv*
+venv/
+env/
+ENV/
+z_env/
+env.bak/
+venv.bak/
+
+# ── Environment & Secrets ─────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+config/secrets.yaml
+*.secret.yaml
+
+# ── Logs & Databases ───────────────────────────────────────────────────────────
+*.log
+*.log.*
+logs/
+*.db
+*.sqlite
+*.sqlite3
+*.sql.gz
+pgdata/
+qdrant_storage/
+dump.rdb
+redis_data/
+
+# ── Testing, Coverage & Profiling ─────────────────────────────────────────────
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.pytype/
+.pyre/
+*.nvvp
+*.qdrep
+*.nsys-rep
+profiling/
+
+# ── IDEs, Editors & OS Files ───────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+.qodo/
+
+# ── Jupyter Notebooks ──────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+
+# ── Docker ─────────────────────────────────────────────────────────────────────
+docker-compose.override.yml

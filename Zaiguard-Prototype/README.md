@@ -17,23 +17,18 @@ attack, road accident) can be added without touching existing code — see
 | Component | Status |
 |---|---|
 | Multi-camera ingestion (RTSP / webcam / file / HTTP) | ✅ Complete |
-| YOLOv8 ONNX backbone (GPU + CPU fallback) | ✅ Complete |
-| ByteTrack person tracking | ✅ Complete |
+| YOLO26s / YOLOv8 ONNX backbone (GPU + CPU fallback) | ✅ Complete |
+| ByteTrack person & dog tracking | ✅ Complete |
+| Canine threat & overlap classifier (Kinematics & Risk Score) | ✅ Complete |
 | Spatial (6-d) + temporal (4-d) embeddings | ✅ Complete |
 | Unauthorized access classifier | ✅ Complete |
 | Deduplicator (two-gate: confidence + cooldown) | ✅ Complete |
 | Alerter (log + JSONL + full JSON) | ✅ Complete |
-| Live multi-camera preview (OpenCV) | ✅ Complete |
+| Live multi-camera preview HUD (OpenCV) | ✅ Complete |
+| Federated learning bridge (Live Telemetry & Hot-Reload) | ✅ Complete |
 | Clip saving (MP4 default, JPEG sequence fallback) | ✅ Complete |
 | Config-driven thresholds & clip settings | ✅ Complete |
 | Auto-cleanup (retention policy) | ✅ Complete |
-| Violence classifier | ❌ Not started |
-| Dog attack classifier | ❌ Not started |
-| Road accident classifier | ❌ Not started |
-| Storage backends (TimescaleDB / Qdrant / Redis) | ❌ Not started |
-| FastAPI dashboard backend | ❌ Not started |
-| Next.js dashboard frontend | ❌ Not started |
-| Federated learning | ❌ Not started |
 
 ---
 
