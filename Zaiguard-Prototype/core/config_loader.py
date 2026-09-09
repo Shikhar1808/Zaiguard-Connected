@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+import os
 
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -120,6 +121,14 @@ class ThresholdConfig(BaseModel):
     backbone_conf: float = Field(default=0.40, ge=0.0, le=1.0)
     backbone_nms_iou: float = Field(default=0.45, ge=0.0, le=1.0)
 
+    # ── feature extractor (appearance embeddings for re-ID) ───────────────────
+    # Optional. If feature_extractor_model points at a file that doesn't
+    # exist, every track gets a zero vector — same as before this was wired.
+    # See inference/feature_extractor.py for model requirements.
+    feature_extractor_model: str = "weights/reid.onnx"
+    appearance_embedding_dim: int = Field(default=128, ge=1)
+    feature_extractor_input_size: list[int] = Field(default=[128, 256])  # [W, H]
+
     # ── motion gate ───────────────────────────────────────────────────────────
     motion_threshold: float = Field(default=4.0, ge=0.0)
     motion_sample_fps: int = Field(default=5, ge=1, le=60)
@@ -135,6 +144,15 @@ class ThresholdConfig(BaseModel):
     unauth_global_cooldown_s: float = Field(default=15.0, ge=0.0)
     # Second gate in deduplicator — independent of classifier score
     unauth_min_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
+
+    # ── dog_attack / threat detection ─────────────────────────────────────────
+    dog_attack_accel_threshold: float = Field(default=15.0, ge=0.0)
+    dog_attack_ar_var_threshold: float = Field(default=0.05, ge=0.0)
+    dog_attack_min_frames: int = Field(default=5, ge=1)
+    dog_attack_score: float = Field(default=0.60, ge=0.0, le=1.0)
+    dog_attack_cooldown_s: float = Field(default=30.0, ge=0.0)
+    dog_attack_global_cooldown_s: float = Field(default=15.0, ge=0.0)
+    dog_attack_min_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
 
     # ── clip / snapshot settings ─────────────────────────────────────────────────
     clip_fps:      int = Field(default=5,  ge=1, le=30)
@@ -218,11 +236,41 @@ class AppConfig(BaseModel):
 # Loader
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _load_env_file(base_dir: Path) -> None:
+    """Load key-value pairs from .env file into os.environ if present."""
+    env_file = base_dir / ".env"
+    if not env_file.exists():
+        env_file = base_dir.parent / ".env"
+    if env_file.exists():
+        with open(env_file) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    k, v = k.strip(), v.strip().strip("'\"")
+                    if k not in os.environ:
+                        os.environ[k] = v
+
+
+def _expand_env_vars(content: str) -> str:
+    """Expand ${VAR_NAME} or ${VAR_NAME:default_value} in YAML text."""
+    import re
+    pattern = re.compile(r"\$\{([A-Za-z0-9_]+)(?::([^}]*))?\}")
+    def replace(match):
+        var_name = match.group(1)
+        default_val = match.group(2) if match.group(2) is not None else ""
+        return os.environ.get(var_name, default_val)
+    return pattern.sub(replace, content)
+
+
 def _load_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
-    with open(path) as f:
-        return yaml.safe_load(f) or {}
+    _load_env_file(path.parent)
+    with open(path, encoding="utf-8") as f:
+        content = f.read()
+    expanded = _expand_env_vars(content)
+    return yaml.safe_load(expanded) or {}
 
 
 def load_config(config_dir: str | Path = "config") -> AppConfig:

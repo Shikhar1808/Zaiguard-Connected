@@ -1,0 +1,9 @@
+# Exclude large files from Docker build context (they are mounted as volumes)
+datasets/
+runs/
+*.mp4
+*.avi
+*.pt
+*.onnx
+__pycache__/
+*.log

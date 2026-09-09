@@ -45,9 +45,13 @@ class Deduplicator(threading.Thread):
         self._last_global: dict[tuple, float] = defaultdict(float)
 
     def _min_conf(self, event_type: str) -> float:
+        if event_type == "dog_attack":
+            return getattr(self.cfg, "dog_attack_min_confidence", 0.50)
         return self.cfg.unauth_min_confidence
 
     def _global_cooldown(self, event_type: str) -> float:
+        if event_type == "dog_attack":
+            return getattr(self.cfg, "dog_attack_global_cooldown_s", 15.0)
         return self.cfg.unauth_global_cooldown_s
 
     def _global_key(self, c: AlertCandidate) -> tuple:
@@ -96,6 +100,7 @@ class Deduplicator(threading.Thread):
                 zone_id=c.zone_id,
                 clip_path=None,       # set by PreviewRenderer after saving
                 snapshot_path=None,   # set by PreviewRenderer after saving
+                embeddings=c.embeddings,
                 meta=c.meta,
                 extra=c.extra,
             )

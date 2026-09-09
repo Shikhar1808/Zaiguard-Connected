@@ -1,0 +1,77 @@
+======================================================================
+  MULTI-MODEL COMPARISON REPORT
+  YOLOv11 (Fine-Tuned) — Detection Dogs Dataset
+======================================================================
+  Confidence Threshold : 0.25
+  IoU Threshold        : 0.5
+  Val Images           : 27
+  GT Dog Boxes (total) : 71
+
+──────────────────────────────────────────────────────────────────────
+  CONFUSION MATRICES
+──────────────────────────────────────────────────────────────────────
+  ┌─────────────────────────────────────────┐
+  │  Confusion Matrix — YOLOv11n             │
+  ├──────────────────┬──────────┬───────────┤
+  │                  │ Pred Dog │  Pred Bkg │
+  ├──────────────────┼──────────┼───────────┤
+  │  Actual Dog      │  TP=38   │  FN=33    │
+  │  Actual Bkg      │  FP=15   │  TN=N/A   │
+  └──────────────────┴──────────┴───────────┘
+  (TN is undefined in object detection)
+
+  ┌─────────────────────────────────────────┐
+  │  Confusion Matrix — YOLOv11s             │
+  ├──────────────────┬──────────┬───────────┤
+  │                  │ Pred Dog │  Pred Bkg │
+  ├──────────────────┼──────────┼───────────┤
+  │  Actual Dog      │  TP=39   │  FN=32    │
+  │  Actual Bkg      │  FP=26   │  TN=N/A   │
+  └──────────────────┴──────────┴───────────┘
+  (TN is undefined in object detection)
+
+  ┌─────────────────────────────────────────┐
+  │  Confusion Matrix — YOLOv11m             │
+  ├──────────────────┬──────────┬───────────┤
+  │                  │ Pred Dog │  Pred Bkg │
+  ├──────────────────┼──────────┼───────────┤
+  │  Actual Dog      │  TP=42   │  FN=29    │
+  │  Actual Bkg      │  FP=31   │  TN=N/A   │
+  └──────────────────┴──────────┴───────────┘
+  (TN is undefined in object detection)
+
+  ┌─────────────────────────────────────────┐
+  │  Confusion Matrix — YOLOv11L             │
+  ├──────────────────┬──────────┬───────────┤
+  │                  │ Pred Dog │  Pred Bkg │
+  ├──────────────────┼──────────┼───────────┤
+  │  Actual Dog      │  TP=33   │  FN=38    │
+  │  Actual Bkg      │  FP=21   │  TN=N/A   │
+  └──────────────────┴──────────┴───────────┘
+  (TN is undefined in object detection)
+
+──────────────────────────────────────────────────────────────────────
+  METRIC COMPARISON TABLE
+──────────────────────────────────────────────────────────────────────
+  Model         Precision   Recall       F1   mAP@0.5    TP    FP    FN
+  ─────────────────────────────────────────────────────────────────────
+  YOLOv11n         71.70%   53.52%   61.29%    49.18%    38    15    33
+  YOLOv11s         60.00%   54.93%   57.35%    45.45%    39    26    32
+  YOLOv11m         57.53%   59.15%   58.33%    46.08%    42    31    29
+  YOLOv11L         61.11%   46.48%   52.80%    37.68%    33    21    38
+
+──────────────────────────────────────────────────────────────────────
+  ANALYSIS
+──────────────────────────────────────────────────────────────────────
+  Best Precision   : YOLOv11n
+  Best Recall      : YOLOv11m
+  Best F1          : YOLOv11n
+  Best mAP@0.5     : YOLOv11n
+
+  Notes:
+  - All 4 models were fine-tuned on identical train/val splits
+    (80/20) of the Detection Dogs dataset (Roboflow).
+  - Training: 50 epochs, AdamW optimizer, cosine LR decay,
+    mosaic + mixup augmentation, img size 640px.
+  - RTX 3050 6GB VRAM used for GPU-accelerated training.
+======================================================================

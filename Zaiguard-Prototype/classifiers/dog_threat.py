@@ -245,7 +245,6 @@ class DogThreatClassifier(BaseClassifier):
                 )
             except Exception:
                 pass
-
             # Violation condition: Human-Dog overlap/proximity WITH threat kinematics or risk score >= 35
             in_violation = overlap_detected and (is_threat or risk_score >= 35)
 
