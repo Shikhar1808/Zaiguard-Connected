@@ -103,8 +103,8 @@ class ThresholdConfigLoader:
 
     @property
     def is_stale(self) -> bool:
-        if self._cache.loaded_at == 0.0:
-            return True   # never loaded
+        if self._cache.loaded_at == 0.0 or self._ttl_seconds <= 0:
+            return True   # never loaded or zero TTL
         return (time.monotonic() - self._cache.loaded_at) >= self._ttl_seconds
 
     async def ensure_fresh(self) -> None:
@@ -165,6 +165,22 @@ class ThresholdConfigLoader:
             for row in result.scalars().all():
                 new_cache.similarity_thresholds[row.pipeline] = row.similarity_threshold
 
+        # Ensure unauth_access is populated in cache even when using legacy seed.sql
+        if "unauth_access" not in new_cache.thresholds:
+            new_cache.thresholds["unauth_access"] = new_cache.thresholds.get("trespassing", (0.78, 60, 0.15))
+        if "unauth_access" not in new_cache.tier_rules:
+            new_cache.tier_rules["unauth_access"] = new_cache.tier_rules.get("trespassing", [(0.78, "MEDIUM")])
+        if "unauth_access" not in new_cache.similarity_thresholds:
+            new_cache.similarity_thresholds["unauth_access"] = new_cache.similarity_thresholds.get("trespassing", 0.90)
+
+        # Mirror unauth_access back to trespassing for alias support
+        if "trespassing" not in new_cache.thresholds:
+            new_cache.thresholds["trespassing"] = new_cache.thresholds.get("unauth_access", (0.78, 60, 0.15))
+        if "trespassing" not in new_cache.tier_rules:
+            new_cache.tier_rules["trespassing"] = new_cache.tier_rules.get("unauth_access", [(0.78, "MEDIUM")])
+        if "trespassing" not in new_cache.similarity_thresholds:
+            new_cache.similarity_thresholds["trespassing"] = new_cache.similarity_thresholds.get("unauth_access", 0.90)
+
         new_cache.loaded_at = time.monotonic()
         self._cache = new_cache
 
@@ -204,6 +220,8 @@ class ThresholdConfigLoader:
     def get_base_threshold(self, pipeline: str) -> float:
         self._require_loaded()
         if pipeline not in self._cache.thresholds:
+            if pipeline in ("unauth_access", "trespassing"):
+                return self._cache.thresholds.get("unauth_access", self._cache.thresholds.get("trespassing", (0.78, 60, 0.15)))[0]
             raise KeyError(
                 f"No threshold_config row for pipeline '{pipeline}'. "
                 f"Every pipeline must have a row — check db/init/seed.sql "
@@ -213,10 +231,18 @@ class ThresholdConfigLoader:
 
     def get_dedup_ttl(self, pipeline: str) -> int:
         self._require_loaded()
+        if pipeline not in self._cache.thresholds:
+            if pipeline in ("unauth_access", "trespassing"):
+                return self._cache.thresholds.get("unauth_access", self._cache.thresholds.get("trespassing", (0.78, 60, 0.15)))[1]
+            raise KeyError(f"No threshold_config row for pipeline '{pipeline}'.")
         return self._cache.thresholds[pipeline][1]
 
     def get_escalation_delta(self, pipeline: str) -> float:
         self._require_loaded()
+        if pipeline not in self._cache.thresholds:
+            if pipeline in ("unauth_access", "trespassing"):
+                return self._cache.thresholds.get("unauth_access", self._cache.thresholds.get("trespassing", (0.78, 60, 0.15)))[2]
+            raise KeyError(f"No threshold_config row for pipeline '{pipeline}'.")
         return self._cache.thresholds[pipeline][2]
 
     def get_effective_threshold(self, pipeline: str, hour: int, zone_id: str) -> float:
@@ -247,6 +273,8 @@ class ThresholdConfigLoader:
         """
         self._require_loaded()
         rules = self._cache.tier_rules.get(pipeline, [])
+        if not rules and pipeline in ("unauth_access", "trespassing"):
+            rules = self._cache.tier_rules.get("unauth_access", self._cache.tier_rules.get("trespassing", [(0.78, "MEDIUM")]))
         for min_confidence, tier in rules:
             if effective_conf >= min_confidence:
                 return tier

@@ -76,13 +76,15 @@ extensions:
 ### 2. Alert Engine Side (`ZAIgaurd-alert-engine`)
 In [.env](file:///c:/Users/saxen/Desktop/work/capstone/newMix/ZAIgaurd-alert-engine/.env):
 ```env
-DATABASE_URL=postgresql+asyncpg://zaiguard:zaiguard_dev@localhost:5433/zaiguard
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5433
 REDIS_HOST=localhost
-REDIS_PORT=6380
+REDIS_PORT=6381
 QDRANT_HOST=localhost
-QDRANT_PORT=6333
+QDRANT_PORT=6335
 ```
-* Note that in `docker-compose.yml`, Postgres is forwarded to local port `5433` and Redis to `6380` to prevent ports colliding with any existing system-wide services.
+* Create it with `copy .env.example .env` — the example already has these values. The same ports are also the built-in defaults in `config/settings.py`.
+* `docker-compose.yml` forwards Postgres to `5433`, Redis to `6381` and Qdrant to `6335`, and names its containers `zaiguard_final_*`, so this stack never collides with other Postgres/Redis/Qdrant services on the machine.
 
 ---
 

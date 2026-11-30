@@ -1,4 +1,4 @@
-"""
+﻿"""
 Tests for layers/threshold_gate.py
 =====================================
 All tests inject a pre-populated ThresholdConfigLoader so no live
@@ -29,10 +29,9 @@ def make_loader() -> ThresholdConfigLoader:
     loader = ThresholdConfigLoader()
     cache = ThresholdConfigCache()
     cache.thresholds = {
-        "fire":        (0.60, 120, 0.15),
         "violence":    (0.72,  45, 0.15),
         "dog_attack":  (0.68,  45, 0.15),
-        "trespassing": (0.78,  60, 0.15),
+        "unauth_access": (0.78,  60, 0.15),
         "accident":    (0.70,  60, 0.15),
     }
     cache.time_multipliers = [
@@ -167,10 +166,9 @@ class TestAllPipelines:
     """
 
     PIPELINE_THRESHOLDS = [
-        (Pipeline.FIRE,        0.60),
         (Pipeline.VIOLENCE,    0.72),
         (Pipeline.DOG_ATTACK,  0.68),
-        (Pipeline.TRESPASSING, 0.78),
+        (Pipeline.UNAUTH_ACCESS, 0.78),
         (Pipeline.ACCIDENT,    0.70),
     ]
 
@@ -246,9 +244,9 @@ class TestTimeMultiplierEffect:
         callers can log or display it without recomputing.
         """
         loader = make_loader()
-        event = make_event(pipeline=Pipeline.FIRE, confidence=0.70, hour=2)
+        event = make_event(pipeline=Pipeline.ACCIDENT, confidence=0.70, hour=2)
         result = await run_threshold_gate(event, loader=loader)
-        expected = 0.60 * 0.85 * 1.0   # fire * nighttime * default_zone
+        expected = 0.70 * 0.85 * 1.0   # accident * nighttime * default_zone
         assert result.effective_threshold == pytest.approx(expected)
 
 
@@ -329,20 +327,20 @@ class TestCombinedMultipliers:
     async def test_most_sensitive_combination(self):
         """
         Nighttime (0.85) + restricted_high (0.85) = lowest possible threshold.
-        Even fire's already-low base threshold (0.60) gets reduced further:
-        0.60 * 0.85 * 0.85 = 0.4335
-        A barely-there confidence of 0.45 should pass.
+        Accident's base threshold (0.70) is reduced by the nighttime
+        and restricted-zone multipliers: 0.70 * 0.85 * 0.85 = 0.50575.
+        A barely-there confidence of 0.52 should pass.
         """
         loader = make_loader()
         event = make_event(
-            pipeline=Pipeline.FIRE,
-            confidence=0.45,
+            pipeline=Pipeline.ACCIDENT,
+            confidence=0.52,
             hour=2,
             zone_id="restricted_high",
         )
         result = await run_threshold_gate(event, loader=loader)
         assert result.passed is True
-        assert result.effective_threshold == pytest.approx(0.60 * 0.85 * 0.85)
+        assert result.effective_threshold == pytest.approx(0.70 * 0.85 * 0.85)
 
     @pytest.mark.asyncio
     async def test_least_sensitive_combination(self):
@@ -353,7 +351,7 @@ class TestCombinedMultipliers:
         """
         loader = make_loader()
         event = make_event(
-            pipeline=Pipeline.TRESPASSING,
+            pipeline=Pipeline.UNAUTH_ACCESS,
             confidence=0.95,
             hour=12,
             zone_id="public_high",

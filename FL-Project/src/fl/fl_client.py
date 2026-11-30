@@ -22,6 +22,16 @@ from src.fl.models import CanineThreatHead, evaluate_head, get_parameters, set_p
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] (%(name)s) %(message)s")
 logger = logging.getLogger("ZaiguardFLClient")
 
+# Repo root when running inside the monorepo (FL-Project/src/fl/fl_client.py)
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_LIVE_BUFFER = Path("Zaiguard-Prototype/outputs/fl_features.jsonl")
+
+
+def _live_buffer_path() -> Path:
+    """Prototype feature buffer, whether launched from the repo root or FL-Project/."""
+    in_repo = _REPO_ROOT / _LIVE_BUFFER
+    return in_repo if in_repo.exists() else _LIVE_BUFFER
+
 
 class ZaiguardFLClient(fl.client.NumPyClient):
     """
@@ -80,7 +90,7 @@ class ZaiguardFLClient(fl.client.NumPyClient):
                 features, labels = load_from_jsonl(self.data_dir)
 
         elif self.mode == "live_buffer":
-            live_path = Path("Zaiguard-Prototype/outputs/fl_features.jsonl")
+            live_path = _live_buffer_path()
             if live_path.exists():
                 logger.info("Loading live surveillance buffer from %s", live_path)
                 features, labels = load_from_jsonl(live_path)

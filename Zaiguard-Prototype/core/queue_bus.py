@@ -29,6 +29,8 @@ class QueueBus:
     confirmed_alerts: queue.Queue = field(init=False)
     # Deduplicator fan-out  →  preview renderer (alert flash + clip)
     preview_alerts: queue.Queue = field(init=False)
+    # Deduplicator fan-out  ->  evidence recorder (snapshot + clip)
+    evidence_alerts: queue.Queue = field(init=False)
 
     def __post_init__(self) -> None:
         self.raw_frames       = queue.Queue(maxsize=self.maxsize)
@@ -38,3 +40,4 @@ class QueueBus:
         self.alert_candidates = queue.Queue(maxsize=self.maxsize)
         self.confirmed_alerts = queue.Queue(maxsize=self.maxsize)
         self.preview_alerts   = queue.Queue(maxsize=16)
+        self.evidence_alerts  = queue.Queue(maxsize=64)

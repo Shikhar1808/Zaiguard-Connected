@@ -43,10 +43,9 @@ class Pipeline(str, Enum):
     Values match the pipeline identifiers used throughout
     the system (camera layer, feature extraction, etc.).
     """
-    FIRE        = "fire"
-    VIOLENCE    = "violence"
-    DOG_ATTACK  = "dog_attack"
-    TRESPASSING = "trespassing"
+    VIOLENCE      = "violence"
+    DOG_ATTACK    = "dog_attack"
+    TRESPASSING   = "unauth_access"  # Alias for unauth_access
     ACCIDENT      = "accident"
     UNAUTH_ACCESS = "unauth_access"
 
@@ -54,7 +53,7 @@ class Pipeline(str, Enum):
 class AlertTier(str, Enum):
     """
     Severity levels assigned in Layer 5.
-    CRITICAL: immediate response required (fire, high-confidence violence)
+
     HIGH:     prompt attention required
     MEDIUM:   monitor and review
     LOW:      informational, near-threshold events
@@ -83,7 +82,7 @@ class RawDetectionEvent(BaseModel):
     """
     INPUT to the Alert Engine.
 
-    Produced by upstream classifiers (violence, fire, etc.) after
+    Produced by upstream classifiers  after
     the spatial/temporal feature extraction + tracking pipeline.
     This is what Aastha's module should produce and hand off.
 
@@ -127,9 +126,8 @@ class RawDetectionEvent(BaseModel):
 
     # Pipeline-specific feature data.
     # Violence: {"inter_person_distance": float, "relative_velocity": float, ...}
-    # Fire: {"smoke_region_area": float, "persistence_frames": int, ...}
-    # Dog attack: {"dog_id": int, "human_id": int, "proximity": float, ...}
-    # Trespassing: {"zone_rules_violated": list[str], ...}
+        # Dog attack: {"dog_id": int, "human_id": int, "proximity": float, ...}
+    # Unauthorized Access: {"zone_rules_violated": list[str], ...}
     # Accident: {"conflict_score": float, "trajectory_overlap": float, ...}
     pipeline_features: dict[str, Any] = Field(default_factory=dict)
 

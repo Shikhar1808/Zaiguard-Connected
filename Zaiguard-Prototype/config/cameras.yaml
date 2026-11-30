@@ -30,6 +30,7 @@ cameras:
     fps_cap: 25
     width: 1280
     height: 720
+    allow_fallback: false     # webcam only — never substitute another device
 
   # ── Local Video Loops ──────────────────────────────────────────────────────
   # - camera_id: cam_02
@@ -52,7 +53,10 @@ cameras:
   - camera_id: phone_01
     label: "Phone camera"
     source: "${PHONE_CAM_SOURCE:http://ip-port/video}"
-    enabled: true
+    # Disabled until PHONE_CAM_SOURCE is set to the phone's real URL (e.g. in
+    # Zaiguard-Prototype/.env). With fallback it grabbed the laptop webcam too.
+    enabled: false
+    allow_fallback: false
     fps_cap: 15
     width: 1280
     height: 720
@@ -61,6 +65,7 @@ cameras:
     label: "Dog"
     source: "recordings/test_h264.mp4"
     enabled: true
+    allow_fallback: false     # if the file is missing, show NO INPUT (not the webcam)
     fps_cap: 15
     width: 1280
     height: 720

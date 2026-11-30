@@ -24,11 +24,8 @@ Soft-fails silently if Postgres is unreachable -- pure-logic tests
 still run cleanly without it.
 """
 
-import asyncio
-import pytest
 import pytest_asyncio
 from sqlalchemy import text
-
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
@@ -61,6 +58,13 @@ async def cleanup_test_rules():
             await qclient.close()
         except Exception:
             pass
+
+    try:
+        from config.database import engine
+        from db.runtime_schema import ensure_runtime_schema
+        await ensure_runtime_schema(engine)
+    except Exception:
+        pass
 
     await _delete()
     yield

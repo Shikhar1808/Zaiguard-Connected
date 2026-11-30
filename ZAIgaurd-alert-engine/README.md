@@ -12,7 +12,7 @@
 
 ## 📌 Overview
 
-Upstream computer vision models (detecting fire, violence, trespassing, accidents, and dog attacks) generate high-frequency raw detections. In real-world deployments, sending every raw detection directly to security operators causes **severe alert fatigue**, duplicate notification floods, and false positives.
+Upstream computer vision models (detecting violence, unauthorized access (`unauth_access`), accidents, and dog attacks) generate high-frequency raw detections. In real-world deployments, sending every raw detection directly to security operators causes **severe alert fatigue**, duplicate notification floods, and false positives.
 
 **ZaiGuard Alert Engine** acts as an intelligent middleware funnel. It processes asynchronous event streams through a deterministic **5-Layer Pipeline**, filtering out 65%–90% of noise while ensuring zero dropped critical incidents and sub-second end-to-end latency.
 
@@ -111,12 +111,19 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 * Interactive Swagger API Docs: `http://127.0.0.1:8000/docs`
 * Health Check Endpoint: `http://127.0.0.1:8000/health`
+* Recent Alerts Feed: `http://127.0.0.1:8000/alerts` (HTML in browsers; use `?format=json` or `?format=text` for other formats)
+
+The feed refreshes every five seconds and shows the latest 20 alerts by default. Set `?limit=50` to request a different number. To view recent alerts in the terminal, run:
+
+```bash
+python scripts/show_recent_alerts.py
+```
 
 ---
 
 ## 🧪 Testing & Verification
 
-Our test suite includes **232 unit and integration tests** verifying all five pipeline layers, database transactions, vector searches, and API endpoints.
+The unit and integration test suite covers all five pipeline layers, database transactions, vector searches, and API endpoints.
 
 ```bash
 # Run full test suite
@@ -159,8 +166,8 @@ ZaiGuard-Alert-Engine/
 │   ├── suppression/     # Layer 3: Redis Dedup & Layer 4: Postgres + Qdrant
 │   └── tiering/         # Layer 5: Alert classification & persistence
 ├── models/              # Pydantic schemas & SQLAlchemy ORM models
-├── scripts/             # Simulation CLI tools & background cron jobs
-├── tests/               # 232 automated test cases (unit + API integration)
+├── scripts/             # Traffic simulator and recent-alerts CLI
+├── tests/               # Unit and API integration tests
 ├── docker-compose.yml   # Infrastructure orchestration (Postgres, Redis, Qdrant)
 ├── Dockerfile           # Multi-stage production container build
 ├── main.py              # FastAPI application & lifecycle handlers

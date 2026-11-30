@@ -9,7 +9,7 @@ POSITION IN PIPELINE
 Layer 4B runs AFTER exact rule suppression (Layer 4A) and BEFORE
 tiering (Layer 5). While Layer 4A checks for explicit operator rules,
 Layer 4B detects soft recurring patterns — e.g. "janitor cleaning gym
-after hours" or "sunlight glare triggering fire detection at entrance"
+after hours" or "sunlight glare triggering unauth detection at entrance"
 — that an operator has repeatedly dismissed, even if slight variations
 exist in confidence, exact time, or feature values.
 
@@ -27,7 +27,7 @@ THREE SUB-PIECES
 
 3. Qdrant ANN Search (run_semantic_suppression_check):
    Queries the dismissed_alerts collection with two filters:
-     a) pipeline must match (never let a dismissed fire alert
+     a) pipeline must match (never let a dismissed violence alert
         suppress a genuine violence alert)
      b) TTL not expired — non-permanent dismissals are time-limited
         (default 24h) so stale operator feedback doesn't suppress
@@ -110,8 +110,8 @@ def build_alert_description(event: AlertEvent | RawDetectionEvent) -> str:
     WHY TEXT INSTEAD OF A RAW NUMERIC VECTOR
     -----------------------------------------
     Different pipelines have completely different feature sets —
-    violence gives inter-person distance and velocity; fire gives
-    smoke area and persistence. A fixed-length numeric vector would
+    violence gives inter-person distance and velocity;
+    event-specific measurements. A fixed-length numeric vector would
     require pipeline-specific normalization and awkward padding.
     Text handles any pipeline naturally, and the sentence transformer
     captures semantic similarity regardless of which specific numbers
@@ -300,7 +300,7 @@ async def run_semantic_suppression_check(
     TWO FILTERS APPLIED
     --------------------
     1. pipeline == event.pipeline.value
-       Prevents a dismissed fire alert from ever suppressing a
+       Prevents a dismissed violence alert from ever suppressing a
        genuine violence alert, even if their descriptions overlap.
 
     2. is_permanent == True  OR  ttl_expires >= now (ISO string)

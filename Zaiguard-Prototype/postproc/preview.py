@@ -31,9 +31,8 @@ What it draws (per live camera)
 
 Clip saving
 -----------
-On each ConfirmedAlert, saves a rolling buffer of frames as a JPEG
-sequence in outputs/clips/YYYY-MM-DD/<alert_id>/, plus a flat annotated
-snapshot. The buffer is kept as a deque per camera — no extra thread needed.
+Snapshots and clips are saved by postproc/evidence.py (EvidenceRecorder),
+which runs with or without this window. The preview only flashes on alerts.
 """
 
 from __future__ import annotations
@@ -91,17 +90,6 @@ class PreviewRenderer:
         self.preview_queue = preview_queue
         self.alert_queue   = alert_queue
         self.status_board  = status_board
-        self._clip_dir      = Path(output_dir) / "clips"
-        self._clip_dir.mkdir(parents=True, exist_ok=True)
-
-        # Clip settings from config (replaces hardcoded constants)
-        th = config.thresholds
-        self._clip_fps      = th.clip_fps
-        self._clip_pre_s    = th.clip_pre_s
-        self._clip_post_s   = th.clip_post_s
-        self._clip_format   = th.clip_format
-        self._clip_jpeg_q   = th.clip_jpeg_quality
-        self._snap_jpeg_q   = th.snapshot_jpeg_quality
 
         # Build schedule lookup
         self._schedules = {s.camera_id: s for s in config.schedules}
@@ -111,12 +99,6 @@ class PreviewRenderer:
         self._enabled_cameras: list[CameraConfig] = [
             c for c in config.cameras if c.enabled
         ]
-
-        # Rolling frame buffer: camera_id -> deque of (timestamp, frame)
-        buf_size = self._clip_fps * (self._clip_pre_s + self._clip_post_s)
-        self._buffers: dict[str, deque] = defaultdict(
-            lambda: deque(maxlen=buf_size)
-        )
 
         # Alert flash: camera_id -> expiry timestamp
         self._flash_until: dict[str, float] = {}
@@ -350,52 +332,6 @@ class PreviewRenderer:
 
         return frame
 
-    # ── clip saving ───────────────────────────────────────────────────────────
-
-    def _save_clip(self, alert: ConfirmedAlert) -> tuple[str | None, str | None]:
-        """Save snapshot + clip (MP4 or JPEG sequence). Returns (snap_path, clip_path)."""
-        buf = self._buffers.get(alert.camera_id)
-        snap_path: str | None = None
-        clip_path: str | None = None
-
-        last_packet = self._last_packet.get(alert.camera_id)
-        if last_packet is not None:
-            snap_path = str(self._clip_dir / f"{alert.alert_id[:8]}.jpg")
-            cv2.imwrite(
-                snap_path, self._draw(last_packet),
-                [cv2.IMWRITE_JPEG_QUALITY, self._snap_jpeg_q],
-            )
-            log.info("Snapshot saved: {}", snap_path)
-
-        if buf:
-            clip_dir = self._clip_dir / time.strftime("%Y-%m-%d") / alert.alert_id[:8]
-            clip_dir.mkdir(parents=True, exist_ok=True)
-
-            if self._clip_format == "mp4":
-                # Write a single compressed MP4 — ~90% smaller than JPEG sequence
-                clip_path = str(clip_dir / "clip.mp4")
-                first_frame = buf[0][1]
-                h, w = first_frame.shape[:2]
-                fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-                writer = cv2.VideoWriter(clip_path, fourcc, self._clip_fps, (w, h))
-                for _, frame in buf:
-                    writer.write(frame)
-                writer.release()
-                log.info("Clip MP4 saved: {} ({} frames)", clip_path, len(buf))
-            else:
-                # Legacy: JPEG sequence
-                clip_path = str(clip_dir)
-                for i, (ts, frame) in enumerate(buf):
-                    cv2.imwrite(
-                        str(clip_dir / f"{i:04d}.jpg"), frame,
-                        [cv2.IMWRITE_JPEG_QUALITY, self._clip_jpeg_q],
-                    )
-                log.info("Clip sequence saved: {} ({} frames)", clip_dir, len(buf))
-        else:
-            log.warning("No frame buffer for {} — snapshot only", alert.camera_id)
-
-        return snap_path, clip_path
-
     # ── main update — call from main thread loop ──────────────────────────────
 
     def update(self) -> bool:
@@ -403,16 +339,12 @@ class PreviewRenderer:
         Drain queues, render, show windows.
         Returns False when user closes a window or presses Q/Esc.
         """
-        # ── drain confirmed alerts ────────────────────────────────────────────
+        # ── drain confirmed alerts (flash only — evidence is saved by
+        #    postproc/evidence.py so it also works headless) ────────────────
         while True:
             try:
                 alert: ConfirmedAlert = self.alert_queue.get_nowait()
                 self._flash_until[alert.camera_id] = time.monotonic() + 2.0
-                snap_path, clip_path = self._save_clip(alert)
-                if snap_path is not None:
-                    object.__setattr__(alert, "snapshot_path", snap_path)
-                if clip_path is not None:
-                    object.__setattr__(alert, "clip_path", clip_path)
             except queue.Empty:
                 break
 
@@ -423,11 +355,6 @@ class PreviewRenderer:
                 cam_id = packet.camera_id
                 self._last_packet[cam_id] = packet
                 self._last_packet_time[cam_id] = time.monotonic()
-
-                buf = self._buffers[cam_id]
-                if not buf or (packet.timestamp - buf[-1][0]) >= (1.0 / self._clip_fps):
-                    buf.append((packet.timestamp, packet.frame.copy()))
-
             except queue.Empty:
                 break
 

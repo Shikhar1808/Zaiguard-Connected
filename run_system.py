@@ -105,6 +105,35 @@ def run_fl_client(
     subprocess.run(cmd, cwd="FL-Project")
 
 
+def run_dashboard() -> None:
+    """Dashboard backend (FastAPI :8100) + frontend (Next.js :3000). Ctrl+C stops both."""
+    import time
+
+    backend_py = get_python_exe("dashboard-backend", ".venv")
+    front = Path("dashboard-frontend")
+    if not (front / "node_modules").exists():
+        print("Installing dashboard frontend dependencies (first run)...")
+        subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=front, check=True, shell=sys.platform == "win32")
+    if not (front / ".next" / "BUILD_ID").exists():
+        print("Building dashboard frontend (first run)...")
+        subprocess.run(["node", "node_modules/next/dist/bin/next", "build"], cwd=front, check=True)
+    print("Starting dashboard backend on http://localhost:8100 ...")
+    backend = subprocess.Popen([backend_py, "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8100"],
+                               cwd="dashboard-backend")
+    print("Starting dashboard frontend on http://localhost:3000 ...")
+    frontend = subprocess.Popen(["node", "node_modules/next/dist/bin/next", "start", "-p", "3000"], cwd=front)
+    print("Dashboard: http://localhost:3000  (sign in with ADMIN_USERNAME / ADMIN_PASSWORD from dashboard-backend/.env)")
+    try:
+        while backend.poll() is None and frontend.poll() is None:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for p in (frontend, backend):
+            if p.poll() is None:
+                p.terminate()
+
+
 def run_fl_export() -> None:
     print("Exporting standalone FL Client package for Laptop 2...")
     py = get_python_exe("FL-Project", ".venv")
@@ -120,6 +149,7 @@ def main() -> None:
     parser.add_argument("--prototype", action="store_true", help="Launch Zaiguard-Prototype edge video analytics")
     parser.add_argument("--no-preview", action="store_true", help="Run Prototype in headless mode without GUI preview")
     parser.add_argument("--test", action="store_true", help="Run automated test suites across all subprojects")
+    parser.add_argument("--dashboard", action="store_true", help="Launch the operator dashboard (backend :8100 + frontend :3000)")
 
     # Federated Learning flags
     parser.add_argument("--fl-server", action="store_true", help="Launch FL Coordinator Server on Laptop 1")
@@ -147,6 +177,8 @@ def main() -> None:
         if args.no_preview:
             cmd.append("--no-preview")
         subprocess.run(cmd, cwd="Zaiguard-Prototype")
+    elif args.dashboard:
+        run_dashboard()
     elif args.fl_server:
         run_fl_server(rounds=args.fl_rounds, min_clients=args.fl_min_clients, port=args.fl_port)
     elif args.fl_client:
@@ -164,10 +196,12 @@ def main() -> None:
         print("  python run_system.py --alert-engine           # Start Alert Engine backend")
         print("  python run_system.py --prototype              # Start Edge Vision Pipeline")
         print("  python run_system.py --prototype --no-preview # Start Edge Vision headless")
+        print("  python run_system.py --dashboard              # Start operator dashboard (http://localhost:3000)")
         print("  python run_system.py --fl-server              # Start FL Coordinator Server")
         print("  python run_system.py --fl-client              # Start FL Client Node")
         print("  python run_system.py --fl-export              # Package FL node zip for Laptop 2")
-        print("  python run_system.py --test                   # Run automated tests")
+        print("  python run_system.py --test                   # Quick unit tests")
+        print("  python run_all_tests.py                       # Full end-to-end test suite (all stages)")
         print("==================================================")
 
 

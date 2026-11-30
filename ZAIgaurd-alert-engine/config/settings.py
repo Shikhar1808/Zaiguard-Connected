@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     # PostgreSQL / TimescaleDB
     # ─────────────────────────────────────────────────────────
     postgres_host: str = "localhost"
-    postgres_port: int = 5432
+    postgres_port: int = 5433          # docker-compose.yml host port
     postgres_user: str = "zaiguard"
     postgres_password: str = "zaiguard_dev"
     postgres_db: str = "zaiguard"
@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     # Redis
     # ─────────────────────────────────────────────────────────
     redis_host: str = "localhost"
-    redis_port: int = 6379
+    redis_port: int = 6381             # docker-compose.yml host port
     redis_db: int = 0
 
     @property
@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     # Qdrant
     # ─────────────────────────────────────────────────────────
     qdrant_host: str = "localhost"
-    qdrant_port: int = 6333
+    qdrant_port: int = 6335            # docker-compose.yml host port
     qdrant_collection_dismissed: str = "dismissed_alerts"
     qdrant_collection_confirmed: str = "confirmed_alerts"
 

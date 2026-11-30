@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 
 import requests
 
+from classifiers.registry import engine_pipeline_for
 from core.logger import log
 from core.packets import ConfirmedAlert
 
@@ -70,12 +71,16 @@ class AlertEngineClient:
         }
 
         return {
-            "pipeline": alert.event_type,
+            # Prototype event type -> engine pipeline (e.g. road_accident -> accident)
+            "pipeline": engine_pipeline_for(alert.event_type),
             "raw_confidence": alert.confidence,
             "camera_id": alert.camera_id,
             "zone_id": alert.zone_id or alert.camera_id,
             "zone_label": alert.meta.camera_label,
             "timestamp": ts,
+            # Deterministic evidence path (clips/<day>/<prototype alert_id>/snapshot.jpg,
+            # relative to outputs/) — lets the dashboard link engine alerts to
+            # their snapshot, clip and full prototype record.
             "frame_ref": alert.snapshot_path,
             "involved_ids": [alert.track_id],
             "pipeline_features": pipeline_features,

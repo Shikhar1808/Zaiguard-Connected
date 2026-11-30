@@ -116,6 +116,9 @@ CREATE TABLE IF NOT EXISTS alert_log (
     suppression_score   FLOAT,
     operator_action     TEXT,           -- "confirmed" | "dismissed" | NULL (pending)
     action_at           TIMESTAMPTZ,
+    -- TimescaleDB requires the partitioning column in every unique key.
+    -- alert_id already encodes the timestamp (see build_alert_id), so
+    -- (alert_id, timestamp) is exactly as unique as alert_id alone.
     PRIMARY KEY (alert_id, timestamp)
 );
 

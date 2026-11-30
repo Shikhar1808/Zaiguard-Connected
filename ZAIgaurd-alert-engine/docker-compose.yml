@@ -4,6 +4,11 @@ version: "3.9"
 # Run with: docker compose up -d
 # Stop with: docker compose down
 # Stop + wipe data: docker compose down -v
+#
+# Host ports and container names are unique to this project so it can run
+# next to other ZaiGuard/Postgres/Redis/Qdrant stacks on the same machine:
+#   Postgres 5433 · Redis 6381 · Qdrant 6335 (gRPC 6336)
+# They must match .env / .env.example and config/settings.py.
 
 services:
 
@@ -14,7 +19,7 @@ services:
   # ─────────────────────────────────────────────
   postgres:
     image: timescale/timescaledb:latest-pg16
-    container_name: zaiguard_postgres
+    container_name: zaiguard_final_postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: zaiguard
@@ -39,7 +44,7 @@ services:
   # ─────────────────────────────────────────────
   redis:
     image: redis:7-alpine
-    container_name: zaiguard_redis
+    container_name: zaiguard_final_redis
     restart: unless-stopped
     ports:
       - "6381:6379"
@@ -59,11 +64,11 @@ services:
   # ─────────────────────────────────────────────
   qdrant:
     image: qdrant/qdrant:latest
-    container_name: zaiguard_qdrant
+    container_name: zaiguard_final_qdrant
     restart: unless-stopped
     ports:
-      - "6333:6333"
-      - "6334:6334"
+      - "6335:6333"
+      - "6336:6334"
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:

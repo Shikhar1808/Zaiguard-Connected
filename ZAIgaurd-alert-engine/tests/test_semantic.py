@@ -5,7 +5,7 @@ Tests description string building, embedding calculation,
 collection initialization, live ANN search, TTL filtering,
 and the store_dismissed_alert write path.
 
-Docker must be running with zaiguard_qdrant healthy:
+Docker must be running with zaiguard_final_qdrant healthy:
     docker compose ps
     pytest tests/test_semantic.py -v
 """
@@ -144,19 +144,19 @@ class TestDescriptionBuilder:
     def test_raw_detection_event_uses_timestamp(self):
         """RawDetectionEvent has no hour_of_day — must derive from timestamp."""
         raw = RawDetectionEvent(
-            pipeline=Pipeline.FIRE,
+            pipeline=Pipeline.ACCIDENT,
             raw_confidence=0.92,
             camera_id="CAM_TEST_SEM_02",
             zone_label="Cafeteria",
             # 2026-06-09 is a Tuesday
             timestamp=datetime(2026, 6, 9, 14, 30, tzinfo=timezone.utc),
-            pipeline_features={"smoke_area": 15.5},
+            pipeline_features={"conflict_score": 15.5},
         )
         desc = build_alert_description(raw)
         assert desc == (
-            "Pipeline: fire | Camera: CAM_TEST_SEM_02 | "
+            "Pipeline: accident | Camera: CAM_TEST_SEM_02 | "
             "Zone: Cafeteria | Time: 14:00 on Tuesday | "
-            "Features: smoke_area=15.5"
+            "Features: conflict_score=15.5"
         )
 
     def test_empty_features_shows_none(self):
@@ -189,7 +189,7 @@ class TestSemanticEmbedder:
 
     def test_output_is_l2_normalized(self):
         v = embedder.encode(
-            "Pipeline: fire | Camera: CAM_01 | Zone: Hallway | "
+            "Pipeline: accident | Camera: CAM_01 | Zone: Hallway | "
             "Time: 12:00 on Monday | Features: none"
         )
         norm = math.sqrt(sum(x * x for x in v))
@@ -201,7 +201,7 @@ class TestSemanticEmbedder:
 
     def test_different_text_produces_different_vector(self):
         v1 = embedder.encode("violence in the gym at 5pm")
-        v2 = embedder.encode("fire detected in kitchen at midnight")
+        v2 = embedder.encode("accident detected on the road at midnight")
         assert v1 != v2
 
 
@@ -300,27 +300,27 @@ class TestSemanticSuppressionCheck:
         self, qdrant_client: AsyncQdrantClient
     ):
         """
-        Payload filter on pipeline must prevent a dismissed fire alert
+        Payload filter on pipeline must prevent a dismissed accident alert
         from suppressing a violence alert, even with similar descriptions.
         """
-        fire_event = make_test_event(
-            pipeline=Pipeline.FIRE,
+        accident_event = make_test_event(
+            pipeline=Pipeline.ACCIDENT,
             camera_id="CAM_TEST_SEM_20",
             zone_label="Lobby",
-            features={"smoke_density": 0.8},
+            features={"conflict_score": 0.8},
         )
-        point_id = _to_point_id(fire_event.alert_id)
+        point_id = _to_point_id(accident_event.alert_id)
 
         try:
             await store_dismissed_alert(
-                qdrant_client, fire_event.alert_id, fire_event, permanent=True
+                qdrant_client, accident_event.alert_id, accident_event, permanent=True
             )
 
             violence_event = make_test_event(
                 pipeline=Pipeline.VIOLENCE,
                 camera_id="CAM_TEST_SEM_20",
                 zone_label="Lobby",
-                features={"smoke_density": 0.8},
+                features={"conflict_score": 0.8},
             )
 
             result = await run_semantic_suppression_check(

@@ -141,7 +141,7 @@ class TestEventsEndpoint:
     async def test_post_event_low_confidence_returns_null_alert(self, async_client: httpx.AsyncClient):
         cam = f"CAM_TEST_API_DROP_{uuid.uuid4().hex[:6]}"
         payload = {
-            "pipeline": "trespassing",
+            "pipeline": "unauth_access",
             "raw_confidence": 0.25,
             "camera_id": cam,
             "zone_id": "default",

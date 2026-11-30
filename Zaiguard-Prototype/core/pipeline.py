@@ -19,8 +19,7 @@ from __future__ import annotations
 import threading
 import time
 
-from classifiers.dog_threat import DogThreatClassifier
-from classifiers.unauth_access import UnauthAccessClassifier
+from classifiers.registry import build_classifiers
 from core.config_loader import AppConfig
 from core.logger import log
 from core.queue_bus import QueueBus
@@ -30,6 +29,7 @@ from ingestion.frame_sampler import FrameSampler
 from ingestion.rtsp_reader import CameraStatus, start_readers
 from postproc.alerter import Alerter
 from postproc.deduplicator import Deduplicator
+from postproc.evidence import EvidenceRecorder
 from postproc.preview import PreviewRenderer
 from postproc.storage_cleanup import StorageCleanup
 
@@ -49,6 +49,16 @@ class Pipeline:
         ev  = self.stop_event
         bus = self.bus
 
+        # Evidence (snapshots/clips) + live camera status for the dashboard —
+        # runs with or without the preview window.
+        self.evidence = EvidenceRecorder(
+            config=cfg,
+            alert_queue=bus.evidence_alerts,
+            stop_event=ev,
+            output_dir=cfg.alert_output_dir,
+            status_board=self.status_board,
+        )
+
         self.sampler = FrameSampler(
             in_queue=bus.raw_frames,
             out_queue=bus.sampled_frames,
@@ -61,18 +71,16 @@ class Pipeline:
             thresholds=cfg.thresholds,
             stop_event=ev,
             preview_queue=bus.preview_frames,
+            frame_sink=self.evidence.push,
         )
         self.runner = ClassifierRunner(
             in_queue=bus.tracks,
             out_queue=bus.alert_candidates,
             stop_event=ev,
         )
-        self.runner.register(
-            UnauthAccessClassifier(cfg.schedules, cfg.thresholds)
-        )
-        self.runner.register(
-            DogThreatClassifier(cfg.thresholds)
-        )
+        # Every enabled classifier from classifiers/registry.py
+        for clf in build_classifiers(cfg):
+            self.runner.register(clf)
 
         self.dedup = Deduplicator(
             in_queue=bus.alert_candidates,
@@ -82,6 +90,7 @@ class Pipeline:
             output_dir=cfg.alert_output_dir,
             save_clips=cfg.save_clips,
             preview_alert_queue=bus.preview_alerts,
+            evidence_queue=bus.evidence_alerts,
         )
         self.alerter = Alerter(
             in_queue=bus.confirmed_alerts,
@@ -98,7 +107,7 @@ class Pipeline:
         self._threads = [
             self.sampler, self.backbone,
             self.runner, self.dedup, self.alerter,
-            self.cleanup,
+            self.evidence, self.cleanup,
         ]
 
         self._preview = PreviewRenderer(
@@ -130,8 +139,11 @@ class Pipeline:
         self.stop_event.set()
         if self._preview:
             self._preview.close()
+        # One shared deadline: a reader stuck opening a camera must not make
+        # shutdown take 5 s per thread (all threads are daemons anyway).
+        deadline = time.monotonic() + 5.0
         for t in self._threads + self._readers:
-            t.join(timeout=5)
+            t.join(timeout=max(0.0, deadline - time.monotonic()))
         log.info("Pipeline stopped")
 
     def run_with_preview(self) -> None:

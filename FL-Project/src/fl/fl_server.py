@@ -53,6 +53,14 @@ class SaveModelStrategy(fl.server.strategy.FedAvg):
         self.checkpoint_dir = Path(checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.prototype_export = Path(prototype_export_path)
+        # A relative path means "inside the monorepo": resolve it from the repo
+        # root, not the working directory (run_system.py launches the server
+        # with cwd=FL-Project, where the relative path would point nowhere).
+        repo_root = Path(__file__).resolve().parents[3]
+        if not self.prototype_export.is_absolute() and (
+            repo_root / self.prototype_export.parts[0]
+        ).is_dir():
+            self.prototype_export = repo_root / self.prototype_export
         self.prototype_export.parent.mkdir(parents=True, exist_ok=True)
 
     def aggregate_fit(

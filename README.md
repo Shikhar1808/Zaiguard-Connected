@@ -44,7 +44,7 @@ This repository integrates four core components:
                              ├──────────────────────────┐
                              ▼                          ▼
                   ┌──────────────────────┐   ┌──────────────────────┐
-                  │ PostgreSQL (Port 5433│   │ Qdrant (Port 6333)   │
+                  │ PostgreSQL (Port 5433│   │ Qdrant (Port 6335)   │
                   │ (alerts & outbox)    │   │ (semantic vectors)   │
                   └──────────────────────┘   └──────────────────────┘
 ```
@@ -77,6 +77,10 @@ newMix/
 │   ├── layers/               # threshold_gate, enrichment, suppression, tiering
 │   ├── models/               # schemas & DB models
 │   └── tests/                # 51 unit & integration tests
+├── dashboard-backend/        # FastAPI API for the dashboard (auth, analytics, live WebSocket)
+├── dashboard-frontend/       # Next.js operator dashboard (light + dark, Playwright/Vitest tests)
+├── e2e_tests/                # Cross-module end-to-end tests (run_all_tests.py)
+├── docs/ADDING_A_PIPELINE.md # How to switch on violence / road-accident detection
 ├── dog-threat-detector-main/ # Dog threat benchmarks, datasets & weights
 │   ├── yolo26s.pt / .onnx   # Fine-tuned detection weights
 │   ├── yolo11s.pt / .onnx   # Fine-tuned detection weights
@@ -145,7 +149,7 @@ In `ZAIgaurd-alert-engine`:
 cd ZAIgaurd-alert-engine
 docker compose up -d
 ```
-*Port mappings:* PostgreSQL on `5433`, Redis on `6381`, Qdrant on `6333`.
+*Port mappings:* PostgreSQL on `5433`, Redis on `6381`, Qdrant on `6335` (containers `zaiguard_final_*`). These are unique to this project, so it can run alongside other Postgres/Redis/Qdrant stacks; they match `ZAIgaurd-alert-engine/.env.example`.
 
 ### Step 2: Start the Alert Engine Backend
 ```powershell
@@ -184,9 +188,46 @@ Run `python export_laptop_package.py` on Laptop 1 to generate `zaiguard_fl_clien
 python run_fl_client.py --server <LAPTOP_1_IP>:8080 --client-id laptop-02
 ```
 
+### Step 5: Start the Operator Dashboard
+```powershell
+python run_system.py --dashboard
+```
+Opens on **http://localhost:3000** (API on :8100). The first run installs and builds the
+frontend. Sign in with `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `dashboard-backend/.env`
+(defaults `admin` / `zaiguard-admin` — change them; copy `.env.example` first).
+
+The dashboard shows live alerts (with a sound and banner for CRITICAL), evidence clips, one-click
+confirm / dismiss that teaches the alert engine, live camera tiles, deep analytics (pipeline
+funnel, heatmaps, precision, response time, threshold what-if), suppression rules, engine
+settings (admins) and system health — in light or dark mode, with an accessible-display panel.
+
+| Service | Port |
+|---|---|
+| Dashboard (Next.js) | 3000 |
+| Dashboard API (FastAPI) | 8100 (WebSocket `/ws/events`) |
+| Alert engine | 8000 |
+| PostgreSQL / Redis / Qdrant | 5433 / 6381 / 6335 |
+| FL coordinator | 8080 |
+
+Production camera configs should set `allow_fallback: false` on each camera in
+`Zaiguard-Prototype/config/cameras.yaml`, so a broken camera shows **NO INPUT** instead of
+silently falling back to a local webcam.
+
 ---
 
 ## 🧪 Verification & Testing
+
+### Everything, end to end
+```powershell
+python run_all_tests.py           # all 10 stages (needs Docker); ~15 min
+python run_all_tests.py --quick   # unit + contract + dashboard unit tests, no Docker
+```
+Stages: module unit tests · cross-module contracts · alert engine on a fresh database ·
+prototype → engine · federated learning (real Flower run) · prototype on real video with a
+real YOLO model · dog detector CLI · dashboard API · dashboard UI (TypeScript + Vitest) ·
+dashboard end-to-end in a real browser (Playwright, incl. accessibility scans in light and dark).
+Each stage writes a log and JUnit XML to `e2e_tests/reports/`. Tests use their own containers
+and ports, never your development data.
 
 ### Test Suite: Alert Engine
 To verify the central 5-layer pipeline:

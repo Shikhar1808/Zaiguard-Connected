@@ -27,11 +27,11 @@ descending, so the first matching row wins — the highest applicable
 tier for this confidence level.
 
     pipeline     min_confidence   tier
-    fire         0.60             CRITICAL
     violence     0.90             CRITICAL
     violence     0.72             HIGH
     dog_attack   0.80             HIGH
     dog_attack   0.68             MEDIUM
+    unauth_access 0.78            MEDIUM
     trespassing  0.78             MEDIUM
     accident     0.80             HIGH
     accident     0.70             MEDIUM

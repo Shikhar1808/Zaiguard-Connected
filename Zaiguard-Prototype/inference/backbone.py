@@ -141,6 +141,18 @@ def _postprocess_yolov8(raw, sx, sy, conf_thr, nms_iou, allowed_classes=ALLOWED_
                                   1.0, 1.0, conf_thr, nms_iou, allowed_classes={0, 16})
 
 
+def _postprocess_end2end(raw, sx, sy, conf_thr, nms_iou, allowed_classes=ALLOWED_CLASS_IDS):
+    """
+    NMS-free end-to-end heads (YOLO26 / YOLOv10 ONNX export): output is
+    (1, N, 6) rows of [x1, y1, x2, y2, score, class_id] in input pixels.
+    """
+    pred = raw[0]
+    labels = pred[:, 5].astype(int)
+    labels_mapped = np.where(np.isin(labels, [15, 16, 17, 18, 19]), 16, labels)
+    return _postprocess_standard(pred[:, :4].copy(), pred[:, 4], labels_mapped.astype(float),
+                                  sx, sy, conf_thr, nms_iou, allowed_classes={0, 16})
+
+
 def _to_track_boxes(
     det: sv.Detections,
     W: int,
@@ -196,11 +208,13 @@ class BackboneInference(threading.Thread):
         thresholds: ThresholdConfig,
         stop_event: threading.Event,
         preview_queue: queue.Queue | None = None,
+        frame_sink=None,                 # callable(TrackPacket), e.g. EvidenceRecorder.push
     ) -> None:
         super().__init__(name="backbone-inference", daemon=True)
         self.in_queue      = in_queue
         self.out_queue     = out_queue
         self.preview_queue = preview_queue
+        self.frame_sink    = frame_sink
         self.cfg           = thresholds
         self.stop_event    = stop_event
         self._session      = None
@@ -223,6 +237,9 @@ class BackboneInference(threading.Thread):
         blob, sx, sy = _preprocess(frame, self._input_wh)
         inputs = {self._session.get_inputs()[0].name: blob}
         outputs = self._session.run(None, inputs)
+        if len(outputs) == 1 and outputs[0].ndim == 3 and outputs[0].shape[2] == 6:
+            return _postprocess_end2end(outputs[0], sx, sy,
+                                         self.cfg.backbone_conf, self.cfg.backbone_nms_iou)
         if len(outputs) == 1 and outputs[0].ndim == 3:
             return _postprocess_yolov8(outputs[0], sx, sy,
                                         self.cfg.backbone_conf, self.cfg.backbone_nms_iou)
@@ -289,5 +306,11 @@ class BackboneInference(threading.Thread):
                     self.preview_queue.put_nowait(out)
                 except queue.Full:
                     pass
+
+            if self.frame_sink is not None:
+                try:
+                    self.frame_sink(out)
+                except Exception as exc:
+                    log.debug("frame_sink failed: {}", exc)
 
         log.info("BackboneInference stopped")

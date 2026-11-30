@@ -20,6 +20,11 @@ from pathlib import Path
 from core.config_loader import ThresholdConfig
 from core.logger import log
 from core.packets import AlertCandidate, ConfirmedAlert
+from postproc.evidence import evidence_paths
+
+# Config key prefix per event type (thresholds.yaml). Any event type not listed
+# uses its own name, e.g. violence_min_confidence / violence_global_cooldown_s.
+_CONFIG_PREFIX = {"unauth_access": "unauth"}
 
 
 class Deduplicator(threading.Thread):
@@ -32,11 +37,13 @@ class Deduplicator(threading.Thread):
         output_dir: str = "outputs",
         save_clips: bool = True,
         preview_alert_queue: queue.Queue | None = None,  # → PreviewRenderer
+        evidence_queue: queue.Queue | None = None,       # → EvidenceRecorder
     ) -> None:
         super().__init__(name="deduplicator", daemon=True)
         self.in_queue            = in_queue
         self.out_queue           = out_queue
         self.preview_alert_queue = preview_alert_queue
+        self.evidence_queue      = evidence_queue
         self.stop_event          = stop_event
         self.cfg                 = thresholds
         self.save_clips          = save_clips
@@ -44,15 +51,15 @@ class Deduplicator(threading.Thread):
         # (event_type, camera_id) → last confirmed timestamp
         self._last_global: dict[tuple, float] = defaultdict(float)
 
+    def _setting(self, event_type: str, name: str, default: float) -> float:
+        prefix = _CONFIG_PREFIX.get(event_type, event_type)
+        return float(getattr(self.cfg, f"{prefix}_{name}", default))
+
     def _min_conf(self, event_type: str) -> float:
-        if event_type == "dog_attack":
-            return getattr(self.cfg, "dog_attack_min_confidence", 0.50)
-        return self.cfg.unauth_min_confidence
+        return self._setting(event_type, "min_confidence", 0.50)
 
     def _global_cooldown(self, event_type: str) -> float:
-        if event_type == "dog_attack":
-            return getattr(self.cfg, "dog_attack_global_cooldown_s", 15.0)
-        return self.cfg.unauth_global_cooldown_s
+        return self._setting(event_type, "global_cooldown_s", 15.0)
 
     def _global_key(self, c: AlertCandidate) -> tuple:
         return (c.event_type, c.camera_id)
@@ -87,6 +94,14 @@ class Deduplicator(threading.Thread):
             self._touch(c)
             alert_id = str(uuid.uuid4())
 
+            # Evidence paths are fixed now (relative to the output dir) so the
+            # JSON record and the alert engine can reference them before the
+            # EvidenceRecorder finishes writing the clip (post-roll).
+            snapshot_path = clip_path = None
+            if self.save_clips:
+                snapshot_path, clip_path = evidence_paths(
+                    alert_id, c.timestamp, getattr(self.cfg, "clip_format", "webm"))
+
             confirmed = ConfirmedAlert(
                 alert_id=alert_id,
                 camera_id=c.camera_id,
@@ -98,8 +113,8 @@ class Deduplicator(threading.Thread):
                 track_id=c.track_id,
                 confidence=c.confidence,
                 zone_id=c.zone_id,
-                clip_path=None,       # set by PreviewRenderer after saving
-                snapshot_path=None,   # set by PreviewRenderer after saving
+                clip_path=clip_path,          # written by EvidenceRecorder
+                snapshot_path=snapshot_path,  # written by EvidenceRecorder
                 embeddings=c.embeddings,
                 meta=c.meta,
                 extra=c.extra,
@@ -118,11 +133,12 @@ class Deduplicator(threading.Thread):
             except queue.Full:
                 log.debug("confirmed_alerts full — dropped")
 
-            # Push to preview renderer (flash + clip save)
-            if self.preview_alert_queue is not None:
-                try:
-                    self.preview_alert_queue.put_nowait(confirmed)
-                except queue.Full:
-                    pass
+            # Push to evidence recorder (snapshot + clip) and preview (flash)
+            for q in (self.evidence_queue, self.preview_alert_queue):
+                if q is not None:
+                    try:
+                        q.put_nowait(confirmed)
+                    except queue.Full:
+                        pass
 
         log.info("Deduplicator stopped")

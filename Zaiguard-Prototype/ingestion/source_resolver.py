@@ -66,7 +66,13 @@ def _scan_devices() -> tuple[Optional[cv2.VideoCapture], Optional[str]]:
 def resolve_source(
     source: str,
     camera_id: str = "unknown",
+    allow_fallback: bool = True,
 ) -> tuple[Optional[cv2.VideoCapture], Optional[str]]:
+    """
+    allow_fallback=False keeps a camera on its own source only: no recordings
+    folder, no local-device scan. Use it for real deployments, where showing a
+    laptop webcam under another camera's name would mislead operators.
+    """
     log.info("[{}] Resolving source: {}", camera_id, source)
 
     if _is_device(source):
@@ -97,6 +103,10 @@ def resolve_source(
 
     else:
         log.warning("[{}] Unrecognised source format: {}", camera_id, source)
+
+    if not allow_fallback:
+        log.error("[{}] Source unavailable and fallback disabled — NO INPUT", camera_id)
+        return None, None
 
     # Fallback A — recordings folder
     recordings = Path("recordings")

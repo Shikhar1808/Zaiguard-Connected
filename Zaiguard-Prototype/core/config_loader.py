@@ -16,7 +16,7 @@ from typing import Any
 import os
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -108,6 +108,10 @@ class CameraConfig(BaseModel):
     fps_cap: int = Field(default=25, ge=1, le=120)
     width: int = Field(default=1280, ge=1)
     height: int = Field(default=720, ge=1)
+    # If the source can't be opened, try recordings/ and then local devices
+    # (webcams). Set false in production so a broken camera shows NO INPUT
+    # instead of silently streaming a different device under its name.
+    allow_fallback: bool = True
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -115,6 +119,11 @@ class CameraConfig(BaseModel):
 # ─────────────────────────────────────────────────────────────────────────────
 
 class ThresholdConfig(BaseModel):
+    # Unknown keys are kept, so a new classifier (violence, road_accident, …)
+    # can read its own `<event_type>_*` settings from thresholds.yaml without
+    # any change to this model. Read them with getattr(cfg, "violence_score", default).
+    model_config = ConfigDict(extra="allow")
+
     # ── backbone ──────────────────────────────────────────────────────────────
     backbone_model: str = "weights/backbone.onnx"
     backbone_input_size: list[int] = Field(default=[640, 640])
@@ -188,9 +197,11 @@ class AppConfig(BaseModel):
     # Each key maps to a dict of sub-config for that module.
     # Part 2 owners enable their module by setting enabled=True.
     extensions: dict[str, Any] = Field(default_factory=lambda: {
+        # See classifiers/registry.py — enabled flags for every classifier
         "classifiers": {
+            "unauth_access": {"enabled": True},
+            "dog_attack":    {"enabled": True},
             "violence":      {"enabled": False, "model": "weights/violence.onnx"},
-            "dog_attack":    {"enabled": False, "model": "weights/dog_attack.onnx"},
             "road_accident": {"enabled": False, "model": "weights/road_accident.onnx"},
         },
         "storage": {

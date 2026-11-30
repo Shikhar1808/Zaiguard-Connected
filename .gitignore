@@ -23,6 +23,7 @@
 
 # Model & checkpoint directories
 models/
+!ZAIgaurd-alert-engine/models/
 weights/
 checkpoints/
 .model_cache/
@@ -40,7 +41,8 @@ client_updates/
 *.mov
 *.h264
 *.h265
-*.ts
+# MPEG transport-stream recordings (not "*.ts" — that would ignore TypeScript)
+recordings/**/*.ts
 *.webm
 *.npy
 *.npz
@@ -55,9 +57,10 @@ datasets/
 calibration/
 zone_masks/
 
-# Alert / event output artifacts
-alerts/
-events/
+# Alert / event output artifacts (anchored to the repo root so source folders
+# such as dashboard-frontend/src/app/(app)/alerts/ are NOT ignored)
+/alerts/
+/events/
 outputs/
 
 # ── Python & Packaging ─────────────────────────────────────────────────────────
