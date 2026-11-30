@@ -55,10 +55,13 @@ def test_enable_flags_build_violence_and_road():
     assert {type(c) for c in built} == {ViolenceClassifier, RoadAccidentClassifier}
 
 
-def test_skeletons_never_fire():
-    clf = ViolenceClassifier(ThresholdConfig())
-    for _ in range(20):
-        assert clf.classify(_packet()) == []
+def test_model_classifiers_stay_silent_without_model_files():
+    for clf in (ViolenceClassifier(ThresholdConfig(), "missing.onnx", "missing.onnx", "m.npy", "s.npy"),
+                RoadAccidentClassifier(ThresholdConfig(), model_path="missing.onnx")):
+        clf.setup()
+        assert clf.ready.is_set()
+        assert all(clf.classify(_packet()) == [] for _ in range(40))
+        clf.teardown()
 
 
 class _Always(WindowedClassifier):

@@ -101,15 +101,10 @@ extensions:
     head_model: "models/fl/canine_threat_head.pt"   # written by the FL server each round
     use_head: true          # blend the FL model's threat probability into dog_attack confidence
     head_weight: 0.4        # share of the final confidence taken from the FL model
-  # Event classifiers (see classifiers/registry.py). Enabling violence or
-  # road_accident needs no other change — see docs/ADDING_A_PIPELINE.md.
+  # Event classifiers (see classifiers/registry.py and docs/ADDING_A_PIPELINE.md).
   classifiers:
     unauth_access: {enabled: true}
     dog_attack:    {enabled: true}
-    violence:      {enabled: false}
-    road_accident: {enabled: false}
-
-  classifiers:
     road_accident:
       enabled: false             # off: model types crashes but can't tell crash vs normal traffic (B1)
       model: models/crash_type_model.onnx

@@ -32,9 +32,41 @@ class ClassifierSpec:
     build: Callable[[type, AppConfig], Any]
 
 
+def _flags(cfg: AppConfig, name: str) -> dict:
+    return ((cfg.extensions or {}).get("classifiers", {}) or {}).get(name) or {}
+
+
+def _labels(cfg: AppConfig) -> dict[str, str]:
+    return {c.camera_id: c.label for c in cfg.cameras}
+
+
 def _dog(cls: type, cfg: AppConfig):
     from federated.threat_head import load_threat_head
-    return cls(cfg.thresholds, threat_head=load_threat_head(cfg))
+    fed = (cfg.extensions or {}).get("federated", {}) or {}
+    return cls(cfg.thresholds, threat_head=load_threat_head(cfg), fl_enabled=bool(fed.get("enabled", False)))
+
+
+def _violence(cls: type, cfg: AppConfig):
+    f = _flags(cfg, "violence")
+    return cls(
+        cfg.thresholds,
+        model_path=f.get("model", "models/violence_gru_combined_best.onnx"),
+        pose_model_path=f.get("pose_model", "models/yolo11s-pose.onnx"),
+        mean_path=f.get("feature_mean", "models/feature_mean_combined.npy"),
+        std_path=f.get("feature_std", "models/feature_std_combined.npy"),
+        camera_labels=_labels(cfg),
+        cameras=f.get("cameras") or [],
+    )
+
+
+def _road_accident(cls: type, cfg: AppConfig):
+    f = _flags(cfg, "road_accident")
+    return cls(
+        cfg.thresholds,
+        model_path=f.get("model", "models/crash_type_model.onnx"),
+        camera_labels=_labels(cfg),
+        cameras=f.get("cameras") or [],
+    )
 
 
 REGISTRY: dict[str, ClassifierSpec] = {s.event_type: s for s in (
@@ -43,9 +75,9 @@ REGISTRY: dict[str, ClassifierSpec] = {s.event_type: s for s in (
     ClassifierSpec("dog_attack", "classifiers.dog_threat:DogThreatClassifier",
                    "dog_attack", True, _dog),
     ClassifierSpec("violence", "classifiers.violence:ViolenceClassifier",
-                   "violence", False, lambda cls, cfg: cls(cfg.thresholds)),
+                   "violence", False, _violence),
     ClassifierSpec("road_accident", "classifiers.road_accident:RoadAccidentClassifier",
-                   "accident", False, lambda cls, cfg: cls(cfg.thresholds)),
+                   "accident", False, _road_accident),
 )}
 
 

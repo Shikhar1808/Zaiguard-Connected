@@ -65,9 +65,10 @@ def test_global_cooldown_uses_event_type_setting(tmp_path):
     assert [a.event_type for a in out] == ["road_accident", "unauth_access"]   # 2nd accident in cooldown
 
 
-def test_snapshot_saved_in_dated_folder_before_forwarding(tmp_path):
+def test_evidence_paths_are_fixed_in_dated_folder(tmp_path):
+    # EvidenceRecorder writes the files later; the alert already carries their paths
     out = run_dedup([candidate("unauth_access", 0.9)], tmp_path, unauth_global_cooldown_s=0.0)
-    path = out[0].snapshot_path
-    assert path and path.endswith(".jpg")
-    p = __import__("pathlib").Path(path)
-    assert p.exists() and p.parent.name == time.strftime("%Y-%m-%d")   # StorageCleanup can delete it
+    a = out[0]
+    day = time.strftime("%Y-%m-%d")                 # date folder → StorageCleanup can delete it
+    assert a.snapshot_path == f"clips/{day}/{a.alert_id}/snapshot.jpg"
+    assert a.clip_path.startswith(f"clips/{day}/{a.alert_id}/clip")

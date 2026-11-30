@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 NOTIFY_CHANNEL = "zaiguard_alerts"
 
 STATEMENTS: list[str] = [
+    # alert_log.description — semantic-suppression text, kept for /feedback dismissals
+    "ALTER TABLE alert_log ADD COLUMN IF NOT EXISTS description TEXT",
     """
     CREATE TABLE IF NOT EXISTS event_log (
         received_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
