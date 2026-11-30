@@ -74,24 +74,23 @@ class TestResolveSource:
             cap, src = resolve_source("rtsp://192.168.1.1/stream", "test_cam")
             assert cap is not None
 
-    def test_rtsp_fails_falls_back_to_device(self):
-        call_count = {"n": 0}
+    def test_rtsp_failure_never_substitutes_another_feed(self, tmp_path, monkeypatch):
+        # A working device and a recordings/ file exist, but a dead RTSP camera
+        # must stay dead — not silently become the webcam or a looped video.
+        (tmp_path / "recordings").mkdir()
+        (tmp_path / "recordings" / "x.mp4").write_bytes(b"")
+        monkeypatch.chdir(tmp_path)
+        opened = []
 
-        def cap_factory(source):
-            c = MagicMock()
-            # First call (RTSP) fails, second call (device 0) succeeds
-            ok = call_count["n"] >= 1
-            call_count["n"] += 1
-            c.isOpened.return_value = ok
-            c.read.return_value = (ok, MagicMock() if ok else None)
-            return c
+        def cap_factory(source, *a):
+            opened.append(source)
+            return self._make_cap(not str(source).startswith("rtsp"))
 
-        with patch("ingestion.source_resolver.cv2.VideoCapture", side_effect=cap_factory):
+        with patch("ingestion.source_resolver.cv2.VideoCapture", side_effect=cap_factory),              patch("ingestion.source_resolver._OPEN_TIMEOUT_S", 0.2):
             from ingestion.source_resolver import resolve_source
             cap, src = resolve_source("rtsp://bad-host/stream", "test_cam")
-            # Should have found something (device fallback)
-            # In a real env with no device this would be None — acceptable
-            assert cap is None or src is not None
+        assert (cap, src) == (None, None)
+        assert opened == ["rtsp://bad-host/stream"]
 
     def test_unknown_source_returns_none_when_no_devices(self):
         with patch("ingestion.source_resolver.cv2.VideoCapture") as MockCap:

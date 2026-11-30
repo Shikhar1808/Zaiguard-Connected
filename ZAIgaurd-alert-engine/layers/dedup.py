@@ -153,20 +153,10 @@ async def run_dedup(
     ttl_seconds = loader.get_dedup_ttl(pipeline_str)
     escalation_delta = loader.get_escalation_delta(pipeline_str)
 
-    # Check if this key already exists in Redis
-    stored_value = await redis_client.get(dedup_key)
+    # SET NX is atomic: exactly one of two simultaneous events wins "new incident".
+    created = await redis_client.set(dedup_key, str(current_conf), ex=ttl_seconds, nx=True)
 
-    if stored_value is None:
-        # ── NEW INCIDENT ──────────────────────────────────────
-        # No active dedup key for this camera/zone/pipeline.
-        # Write the key with the pipeline-specific TTL and let
-        # the event through.
-        await redis_client.setex(
-            name=dedup_key,
-            time=ttl_seconds,
-            value=str(current_conf),
-        )
-
+    if created:
         logger.debug(
             "dedup.new_incident",
             extra={
@@ -183,7 +173,10 @@ async def run_dedup(
             dedup_key=dedup_key,
         )
 
-    # Key exists — active incident window
+    stored_value = await redis_client.get(dedup_key)
+    if stored_value is None:   # expired between SET NX and GET — treat as duplicate of a just-closed incident
+        stored_value = str(current_conf)
+
     stored_conf = float(stored_value)
     confidence_jump = current_conf - stored_conf
 

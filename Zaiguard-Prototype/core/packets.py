@@ -19,7 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = "1.4.0"
+SCHEMA_VERSION = "1.5.0"   # 1.5: dropped unused appearance_embedding, pipeline_id
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -111,7 +111,6 @@ class ThresholdVerdict(BaseModel):
 # ─────────────────────────────────────────────────────────────────────────────
 
 class AlertEmbeddings(BaseModel):
-    appearance_embedding: list[float] = Field(default_factory=list)   # re-ID model dim
     spatial_embedding: list[float] = Field(default_factory=list)      # 6-d: pos + size + shape
     temporal_embedding: list[float] = Field(default_factory=list)     # 4-d: cyclical hour + dow
     trajectory_embedding: list[float] = Field(default_factory=list)   # future (Part 2)
@@ -190,7 +189,6 @@ class AlertCandidate(BaseModel):
 class ConfirmedAlert(BaseModel):
     schema_version: str = SCHEMA_VERSION
     alert_id: str
-    pipeline_id: str = ""            # identifies pipeline instance (for multi-node Part 2)
     camera_id: str
     timestamp: float
     ts_iso: str

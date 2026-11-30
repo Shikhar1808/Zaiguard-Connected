@@ -9,7 +9,7 @@ Sinks
   ✓  Compact JSONL  →  outputs/alerts/alert_log.jsonl
   ✓  Full JSON      →  outputs/alerts/YYYY-MM-DD/<alert_id>.json
 
-Future stubs: _dispatch_redis, _dispatch_timescale, _dispatch_qdrant
+  ✓  Alert Engine (POST /events, spooled on failure)
 """
 
 from __future__ import annotations
@@ -48,6 +48,8 @@ class Alerter(threading.Thread):
                 self._alert_engine_client = AlertEngineClient(
                     base_url=ae_cfg.get("url", "http://localhost:8000"),
                     timeout=ae_cfg.get("timeout_s", 5),
+                    api_key=ae_cfg.get("api_key", ""),
+                    spool_path=self._alert_dir / "unsent.jsonl",
                 )
 
     def _dispatch_log(self, alert: ConfirmedAlert) -> None:
@@ -98,9 +100,7 @@ class Alerter(threading.Thread):
             },
             "track_duration_s": alert.meta.track_duration_s,
         }
-        # Part 2 extensibility fields — only include when non-empty
-        if alert.pipeline_id:
-            compact["pipeline_id"] = alert.pipeline_id
+        # Classifier-specific fields (e.g. crash_type) — only when present
         if alert.extra:
             compact["extra"] = alert.extra
         try:
@@ -117,11 +117,6 @@ class Alerter(threading.Thread):
             path.write_text(alert.model_dump_json(indent=2))
         except Exception as exc:
             log.warning("Full JSON write failed: {}", exc)
-
-    # Future stubs:
-    # def _dispatch_redis(self, alert): ...
-    # def _dispatch_timescale(self, alert): ...
-    # def _dispatch_qdrant(self, alert): ...
 
     def _dispatch(self, alert: ConfirmedAlert) -> None:
         self._dispatch_log(alert)

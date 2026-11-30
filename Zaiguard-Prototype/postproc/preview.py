@@ -16,8 +16,7 @@ No-input handling
     window is shown (this case is also rejected earlier by config
     validation in core/config_loader.py, but the renderer handles it
     defensively too).
-  - A configured camera whose source could not be opened by any
-    fallback tier (RTSP, file, HTTP, device scan)  ->  that camera's
+  - A configured camera whose source could not be opened  ->  that camera's
     window shows a "NO INPUT" placeholder with the camera_id and last
     known status, instead of disappearing or freezing on a stale frame.
 
@@ -31,9 +30,11 @@ What it draws (per live camera)
 
 Clip saving
 -----------
-On each ConfirmedAlert, saves a rolling buffer of frames as a JPEG
-sequence in outputs/clips/YYYY-MM-DD/<alert_id>/, plus a flat annotated
-snapshot. The buffer is kept as a deque per camera — no extra thread needed.
+On each ConfirmedAlert, waits clip_post_s, then writes the rolling buffer
+(clip_pre_s before + clip_post_s after the alert) to
+outputs/clips/YYYY-MM-DD/<alert_id>/ as MP4 or a JPEG sequence. The alert
+snapshot is saved earlier by the Deduplicator, so it exists in headless mode
+too. Clips only exist when the preview runs.
 """
 
 from __future__ import annotations
@@ -100,7 +101,6 @@ class PreviewRenderer:
         self._clip_post_s   = th.clip_post_s
         self._clip_format   = th.clip_format
         self._clip_jpeg_q   = th.clip_jpeg_quality
-        self._snap_jpeg_q   = th.snapshot_jpeg_quality
 
         # Build schedule lookup
         self._schedules = {s.camera_id: s for s in config.schedules}
@@ -123,6 +123,11 @@ class PreviewRenderer:
         # Last rendered packet per camera, and when it arrived
         self._last_packet: dict[str, TrackPacket] = {}
         self._last_packet_time: dict[str, float] = {}
+
+        # Alerts waiting for their post-alert frames: (due_monotonic, alert)
+        self._pending_clips: list[tuple[float, ConfirmedAlert]] = []
+        # Last time each window was redrawn (redraw only on new frame / flash / 0.5 s tick)
+        self._last_shown: dict[str, float] = {}
 
         self._windows: set[str] = set()
         self._start_time: float = time.monotonic()  # grace period for window init
@@ -187,7 +192,7 @@ class PreviewRenderer:
         cv2.putText(frame, label, (W // 2 - lw // 2, cy + 140),
                     _FONT, 0.7, _WHITE, 1, cv2.LINE_AA)
 
-        sub = "Checking RTSP / file / HTTP / device sources..."
+        sub = "Retrying source every few seconds..."
         (sw, _), _ = cv2.getTextSize(sub, _FONT, 0.5, 1)
         cv2.putText(frame, sub, (W // 2 - sw // 2, cy + 170),
                     _FONT, 0.5, _GRAY, 1, cv2.LINE_AA)
@@ -273,20 +278,10 @@ class PreviewRenderer:
 
     # ── clip saving ───────────────────────────────────────────────────────────
 
-    def _save_clip(self, alert: ConfirmedAlert) -> tuple[str | None, str | None]:
-        """Save snapshot + clip (MP4 or JPEG sequence). Returns (snap_path, clip_path)."""
+    def _save_clip(self, alert: ConfirmedAlert) -> str | None:
+        """Save the clip (MP4 or JPEG sequence). Returns its path."""
         buf = self._buffers.get(alert.camera_id)
-        snap_path: str | None = None
         clip_path: str | None = None
-
-        last_packet = self._last_packet.get(alert.camera_id)
-        if last_packet is not None:
-            snap_path = str(self._clip_dir / f"{alert.alert_id[:8]}.jpg")
-            cv2.imwrite(
-                snap_path, self._draw(last_packet),
-                [cv2.IMWRITE_JPEG_QUALITY, self._snap_jpeg_q],
-            )
-            log.info("Snapshot saved: {}", snap_path)
 
         if buf:
             clip_dir = self._clip_dir / time.strftime("%Y-%m-%d") / alert.alert_id[:8]
@@ -313,9 +308,9 @@ class PreviewRenderer:
                     )
                 log.info("Clip sequence saved: {} ({} frames)", clip_dir, len(buf))
         else:
-            log.warning("No frame buffer for {} — snapshot only", alert.camera_id)
+            log.warning("No frame buffer for {} — no clip", alert.camera_id)
 
-        return snap_path, clip_path
+        return clip_path
 
     # ── main update — call from main thread loop ──────────────────────────────
 
@@ -324,24 +319,28 @@ class PreviewRenderer:
         Drain queues, render, show windows.
         Returns False when user closes a window or presses Q/Esc.
         """
-        # ── drain confirmed alerts ────────────────────────────────────────────
+        # ── drain confirmed alerts → schedule clip after post-alert window ────
+        now_m = time.monotonic()
         while True:
             try:
                 alert: ConfirmedAlert = self.alert_queue.get_nowait()
-                self._flash_until[alert.camera_id] = time.monotonic() + 2.0
-                snap_path, clip_path = self._save_clip(alert)
-                if snap_path is not None:
-                    object.__setattr__(alert, "snapshot_path", snap_path)
-                if clip_path is not None:
-                    object.__setattr__(alert, "clip_path", clip_path)
             except queue.Empty:
                 break
+            self._flash_until[alert.camera_id] = now_m + 2.0
+            self._pending_clips.append((now_m + self._clip_post_s, alert))
+
+        due = [a for t, a in self._pending_clips if t <= now_m]
+        self._pending_clips = [(t, a) for t, a in self._pending_clips if t > now_m]
+        for alert in due:
+            self._save_clip(alert)
 
         # ── drain preview frames ──────────────────────────────────────────────
+        fresh: set[str] = set()
         while True:
             try:
                 packet: TrackPacket = self.preview_queue.get_nowait()
                 cam_id = packet.camera_id
+                fresh.add(cam_id)
                 self._last_packet[cam_id] = packet
                 self._last_packet_time[cam_id] = time.monotonic()
 
@@ -373,6 +372,14 @@ class PreviewRenderer:
                     cv2.resizeWindow(win, 960, 540)
                     self._windows.add(win)
 
+                # Redraw only when something can have changed: new frame,
+                # active flash, or a 0.5 s tick (clock / NO INPUT status).
+                flashing = now_m < self._flash_until.get(cam_id, 0) + 0.1
+                if (cam_id not in fresh and not flashing
+                        and now_m - self._last_shown.get(cam_id, 0) < 0.5):
+                    continue
+                self._last_shown[cam_id] = now_m
+
                 if cam_id in self._last_packet and not self._is_stalled(cam_id):
                     vis = self._draw(self._last_packet[cam_id])
                 else:
@@ -381,7 +388,7 @@ class PreviewRenderer:
                 cv2.imshow(win, vis)
 
         # ── key / window close ────────────────────────────────────────────────
-        key = cv2.waitKey(1) & 0xFF
+        key = cv2.waitKey(10) & 0xFF   # ~100 Hz loop cap; frames arrive at ≤ 25 fps
         if key in (ord('q'), ord('Q'), 27):
             cv2.destroyAllWindows()
             return False
@@ -401,4 +408,7 @@ class PreviewRenderer:
         return True
 
     def close(self) -> None:
+        for _, alert in self._pending_clips:   # don't lose clips on shutdown
+            self._save_clip(alert)
+        self._pending_clips.clear()
         cv2.destroyAllWindows()

@@ -1,14 +1,14 @@
 """
 tools/download_test_videos.py
 
-Downloads free sample surveillance-style videos for multi-camera testing.
-Places them in recordings/ with the names expected by mediamtx.yml.
+Generates synthetic ffmpeg test-pattern videos for any of entrance.mp4,
+server_room.mp4, parking.mp4 missing from recordings/ (the names mediamtx.yml
+loops). Test patterns contain no people or vehicles — use real footage to
+exercise the classifiers.
 
 Usage:
     uv run tools/download_test_videos.py
 
-These are short Creative Commons / public domain clips. Replace with your
-own footage for realistic testing.
 """
 
 import subprocess
@@ -16,23 +16,6 @@ import sys
 from pathlib import Path
 
 RECORDINGS_DIR = Path("recordings")
-
-# Free sample videos from Pexels (direct download links, CC0 license)
-# These are surveillance-style footage with people walking around.
-VIDEOS = {
-    "entrance.mp4": "https://www.pexels.com/download/video/3129671/?fps=25.0&h=1080&w=1920",
-    "server_room.mp4": "https://www.pexels.com/download/video/854669/?fps=25.0&h=1080&w=1920",
-    "parking.mp4": "https://www.pexels.com/download/video/2103099/?fps=25.0&h=720&w=1280",
-}
-
-# Alternative: use ffmpeg to generate synthetic test patterns with moving objects
-SYNTHETIC_COMMAND = """
-ffmpeg -f lavfi -i "testsrc2=size=1920x1080:rate=25" \
-       -f lavfi -i "sine=frequency=1000:sample_rate=44100" \
-       -t 60 -c:v libx264 -preset fast -pix_fmt yuv420p \
-       -c:a aac {output}
-""".strip()
-
 
 def generate_synthetic(name: str, width: int, height: int, duration: int = 60) -> bool:
     """Generate a synthetic test video using ffmpeg (no download needed)."""

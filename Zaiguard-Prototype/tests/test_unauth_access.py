@@ -255,6 +255,18 @@ class TestUnauthAccessClassifier:
         # severity is always set
         assert alerts[0].meta.severity in ("low", "medium", "high", "critical")
 
+    def test_confidence_scaled_by_detection_score_and_real_dwell_time(self):
+        clf = self._make_clf(allowed_windows=[], min_frames=3, score=0.6)
+        alerts = []
+        with patch_hour(2):
+            for i in range(3):
+                pkt = make_packet()
+                pkt.timestamp = 1000.0 + i          # 1 s apart
+                alerts += clf.classify(pkt)
+        assert len(alerts) == 1
+        assert alerts[0].confidence == 0.9          # window 1.0 × detection score 0.9
+        assert alerts[0].meta.track_duration_s == 2.0
+
     def test_prune_cleans_track_first_seen(self):
         """v1.3: prune_stale_tracks also removes _track_first_seen entries."""
         clf = self._make_clf(allowed_windows=[], min_frames=3, score=0.6)

@@ -240,6 +240,8 @@ class UnauthAccessClassifier(BaseClassifier):
                 continue
 
             key = (cam_id, track.track_id)
+            # Record first sighting now, not at alert time, so dwell time is real
+            self._track_first_seen.setdefault(key, (packet.timestamp, packet.frame_id))
             verdict = self._evaluate(key, restricted, True, sum_str)
 
             log.debug(
@@ -259,15 +261,18 @@ class UnauthAccessClassifier(BaseClassifier):
             )
 
             embeddings = AlertEmbeddings(
-                appearance_embedding=getattr(track, "appearance_embedding", []),
                 spatial_embedding=self._spatial_embedding_6d(track),
                 temporal_embedding=self._temporal_embedding_4d(hour, dow_idx),
                 trajectory_embedding=[],
             )
 
+            # Window ratio is ~always 1.0 while restricted; scale by detector
+            # certainty so the engine's thresholds and tiers get a real signal.
+            confidence = round(verdict.raw_score * track.score, 4)
+
             # v1.3: severity classification
             severity = self._classify_severity(
-                confidence=verdict.raw_score,
+                confidence=confidence,
                 person_count=packet.scene_features.person_count,
                 violation_ratio=verdict.raw_score,
             )
@@ -310,7 +315,7 @@ class UnauthAccessClassifier(BaseClassifier):
                 timestamp=packet.timestamp,
                 event_type=self.event_type,
                 track_id=track.track_id,
-                confidence=round(verdict.raw_score, 4),
+                confidence=confidence,
                 zone_id=cam_id,
                 embeddings=embeddings,
                 meta=meta,
@@ -320,7 +325,7 @@ class UnauthAccessClassifier(BaseClassifier):
             log.warning(
                 "ALERT unauth_access | cam={} track={} time={} conf={:.3f} [{}/{}] severity={}",
                 cam_id, track.track_id, wall,
-                verdict.raw_score,
+                confidence,
                 verdict.frames_in_violation,
                 verdict.frames_evaluated,
                 severity,

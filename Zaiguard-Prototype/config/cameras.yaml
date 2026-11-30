@@ -8,7 +8,7 @@
 #        recordings/server_room.mp4
 #        recordings/parking.mp4
 #   2. Start MediaMTX:
-#        docker compose -f tools/docker-compose.streams.yaml up -d
+#        docker compose -f tools/mediamtx/docker-compose.yml up -d
 #   3. Copy this file over cameras.yaml (or symlink):
 #        copy config\cameras.multicam.yaml config\cameras.yaml
 #
@@ -52,7 +52,7 @@ cameras:
   - camera_id: phone_01
     label: "Phone camera"
     source: "${PHONE_CAM_SOURCE:http://ip-port/video}"
-    enabled: true
+    enabled: true                # needs PHONE_CAM_SOURCE in .env, else shows NO INPUT
     fps_cap: 15
     width: 1280
     height: 720

@@ -72,7 +72,8 @@ def test_map_to_raw_event():
     assert payload["involved_ids"] == [1]
     assert payload["pipeline_features"]["severity"] == "critical"
     assert payload["pipeline_features"]["person_count"] == 1
-    assert payload["pipeline_features"]["track_duration_s"] == 10.0
+    assert "track_duration_s" not in payload["pipeline_features"]   # volatile → not in description
+    assert "wall_time" not in payload["pipeline_features"]
     assert payload["pipeline_features"]["frame_shape"] == [480, 640]
 
 @patch("postproc.alert_engine_client.requests.post")
@@ -139,3 +140,44 @@ def test_send_success(mock_post):
     args, kwargs = mock_post.call_args
     assert args[0] == "http://localhost:8000/events"
     assert kwargs["json"]["pipeline"] == "unauth_access"
+
+
+def _alert():
+    scene = SceneFeatures(person_count=1, track_count=1)
+    verdict = ThresholdVerdict(window_size=7, frames_in_violation=7, frames_evaluated=7, raw_score=1.0,
+                               threshold=0.6, passed=True, cooldown_active=False,
+                               camera_restricted=True, schedule_summary="always restricted")
+    meta = AlertMeta(bbox=[0, 0, 10, 10], bbox_norm=[0, 0, .1, .1], centroid=[5, 5], centroid_norm=[.05, .05],
+                     area_px=100, aspect_ratio=1.0, wall_time="02:00:00", hour_of_day=2, day_of_week="Monday",
+                     schedule_summary="always restricted", violation_history=[True] * 7,
+                     threshold_verdict=verdict, scene=scene, class_label="person", detection_score=0.9,
+                     camera_id="cam_01", camera_label="Cam")
+    return ConfirmedAlert(alert_id="a" * 36, camera_id="cam_01", timestamp=1784030100.0, ts_iso="t",
+                          event_type="unauth_access", track_id=1, confidence=0.9, meta=meta)
+
+
+def test_unreachable_engine_spools_then_resends(tmp_path):
+    import requests
+    spool = tmp_path / "unsent.jsonl"
+    client = AlertEngineClient(api_key="k", spool_path=spool)
+    ok = MagicMock(status_code=200)
+    ok.json.return_value = {"alert": None}
+
+    with patch("postproc.alert_engine_client.requests.post", side_effect=requests.ConnectionError):
+        client._send_sync(_alert())
+        client._send_sync(_alert())
+    assert len(spool.read_text().splitlines()) == 2          # nothing lost while engine is down
+
+    with patch("postproc.alert_engine_client.requests.post", return_value=ok) as post:
+        client._send_sync(_alert())
+    assert post.call_count == 3                              # new one + 2 resent
+    assert not spool.exists()
+    assert post.call_args.kwargs["headers"] == {"X-API-Key": "k"}
+
+
+def test_bad_payload_is_dropped_not_spooled(tmp_path):
+    spool = tmp_path / "unsent.jsonl"
+    client = AlertEngineClient(spool_path=spool)
+    with patch("postproc.alert_engine_client.requests.post", return_value=MagicMock(status_code=422, text="bad")):
+        client._send_sync(_alert())
+    assert not spool.exists()

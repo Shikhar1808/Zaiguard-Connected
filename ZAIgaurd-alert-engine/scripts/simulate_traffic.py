@@ -76,9 +76,12 @@ async def get_client(base_url: str, force_in_memory: bool = False) -> httpx.Asyn
     """
     Returns an AsyncClient connected to either a running server or an in-memory ASGI app.
     """
+    from config.settings import settings
+    headers = {"X-API-Key": settings.api_key} if settings.api_key else {}
+
     if not force_in_memory:
         try:
-            client = httpx.AsyncClient(base_url=base_url, timeout=5.0)
+            client = httpx.AsyncClient(base_url=base_url, timeout=5.0, headers=headers)
             resp = await client.get("/health")
             if resp.status_code == 200:
                 print(f"{COLOR_GREEN}[+] Connected to live ZaiGuard server at {base_url}{COLOR_RESET}")
@@ -89,7 +92,6 @@ async def get_client(base_url: str, force_in_memory: bool = False) -> httpx.Asyn
 
     print(f"{COLOR_YELLOW}[*] Live server at {base_url} not detected. Booting in-memory engine...{COLOR_RESET}")
     from main import app
-    from config.settings import settings
     from qdrant_client import AsyncQdrantClient
     from layers.suppression.semantic import ensure_qdrant_collections
     try:
@@ -99,7 +101,7 @@ async def get_client(base_url: str, force_in_memory: bool = False) -> httpx.Asyn
     except Exception:
         pass
     transport = httpx.ASGITransport(app=app)
-    return httpx.AsyncClient(transport=transport, base_url="http://test", timeout=10.0)
+    return httpx.AsyncClient(transport=transport, base_url="http://test", timeout=10.0, headers=headers)
 
 
 async def send_event(

@@ -61,28 +61,36 @@ This guide explains how the **Zaiguard-Prototype** (Video analytics, tracking, a
 Both components have corresponding configuration parameters to connect with each other.
 
 ### 1. Prototype Side (`Zaiguard-Prototype`)
-In [config/thresholds.yaml](file:///c:/Users/saxen/Desktop/work/capstone/newMix/Zaiguard-Prototype/config/thresholds.yaml):
+In [config/thresholds.yaml](Zaiguard-Prototype/config/thresholds.yaml):
 ```yaml
 extensions:
   alert_engine:
     enabled: true
-    url: "http://localhost:8000"
+    url: "${ALERT_ENGINE_URL:http://localhost:8000}"
+    api_key: "${ALERT_ENGINE_API_KEY:}"
     timeout_s: 5
 ```
 * `enabled`: Set to `true` to forward alerts to the Alert Engine.
-* `url`: The endpoint where the Alert Engine server is running.
+* `url`: The endpoint where the Alert Engine server is running (`ALERT_ENGINE_URL` in `.env`).
+* `api_key`: Sent as `X-API-Key`; set `ALERT_ENGINE_API_KEY` in the Prototype `.env` to the engine's `API_KEY`.
 * `timeout_s`: Request timeout so that a lagging Alert Engine server does not hang background threads.
+* Alerts that can't be delivered (engine down, 5xx, 401) are spooled to `outputs/alerts/unsent.jsonl` and resent automatically after the next successful send.
 
 ### 2. Alert Engine Side (`ZAIgaurd-alert-engine`)
-In [.env](file:///c:/Users/saxen/Desktop/work/capstone/newMix/ZAIgaurd-alert-engine/.env):
+In [.env](ZAIgaurd-alert-engine/.env):
 ```env
-DATABASE_URL=postgresql+asyncpg://zaiguard:zaiguard_dev@localhost:5433/zaiguard
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5433
 REDIS_HOST=localhost
-REDIS_PORT=6380
+REDIS_PORT=6381
 QDRANT_HOST=localhost
 QDRANT_PORT=6333
+API_KEY=<same value as ALERT_ENGINE_API_KEY on the edge>
+# SITE_UTC_OFFSET_MINUTES=330   # optional; default = this machine's time zone
 ```
-* Note that in `docker-compose.yml`, Postgres is forwarded to local port `5433` and Redis to `6380` to prevent ports colliding with any existing system-wide services.
+* `API_KEY` protects `POST /events`, `POST /feedback` and `PUT /config/reload`. Leave it empty only for local development.
+* Hour-of-day rules (night sensitivity, suppression windows) use the site clock, not UTC.
+* Note that in `docker-compose.yml`, Postgres is forwarded to local port `5433` and Redis to `6381` to prevent ports colliding with any existing system-wide services.
 
 ---
 

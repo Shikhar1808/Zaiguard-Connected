@@ -121,14 +121,6 @@ class ThresholdConfig(BaseModel):
     backbone_conf: float = Field(default=0.40, ge=0.0, le=1.0)
     backbone_nms_iou: float = Field(default=0.45, ge=0.0, le=1.0)
 
-    # ── feature extractor (appearance embeddings for re-ID) ───────────────────
-    # Optional. If feature_extractor_model points at a file that doesn't
-    # exist, every track gets a zero vector — same as before this was wired.
-    # See inference/feature_extractor.py for model requirements.
-    feature_extractor_model: str = "weights/reid.onnx"
-    appearance_embedding_dim: int = Field(default=128, ge=1)
-    feature_extractor_input_size: list[int] = Field(default=[128, 256])  # [W, H]
-
     # ── motion gate ───────────────────────────────────────────────────────────
     motion_threshold: float = Field(default=4.0, ge=0.0)
     motion_sample_fps: int = Field(default=5, ge=1, le=60)
@@ -144,6 +136,20 @@ class ThresholdConfig(BaseModel):
     unauth_global_cooldown_s: float = Field(default=15.0, ge=0.0)
     # Second gate in deduplicator — independent of classifier score
     unauth_min_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
+
+    # ── road_accident (crash_type_model.onnx) ─────────────────────────────────
+    accident_clip_len: int = Field(default=32, ge=1)          # frames per model input
+    accident_stride: int = Field(default=8, ge=1)             # run model every N frames per camera
+    accident_score: float = Field(default=0.60, ge=0.0, le=1.0)   # crash prob for a window hit
+    accident_window: int = Field(default=3, ge=1)             # recent inferences considered
+    accident_min_hits: int = Field(default=2, ge=1)           # hits in window needed to fire
+    accident_cooldown_s: float = Field(default=60.0, ge=0.0)
+    accident_global_cooldown_s: float = Field(default=60.0, ge=0.0)
+    accident_min_confidence: float = Field(default=0.60, ge=0.0, le=1.0)
+    accident_class_labels: list[str] = Field(
+        default=["no_crash", "crash_type_1", "crash_type_2", "crash_type_3", "crash_type_4"]
+    )
+    accident_negative_class: int = Field(default=0, ge=0)     # index of "no crash"
 
     # ── clip / snapshot settings ─────────────────────────────────────────────────
     clip_fps:      int = Field(default=5,  ge=1, le=30)
@@ -180,17 +186,8 @@ class AppConfig(BaseModel):
     # Part 2 owners enable their module by setting enabled=True.
     extensions: dict[str, Any] = Field(default_factory=lambda: {
         "classifiers": {
-            "violence":      {"enabled": False, "model": "weights/violence.onnx"},
-            "dog_attack":    {"enabled": False, "model": "weights/dog_attack.onnx"},
-            "road_accident": {"enabled": False, "model": "weights/road_accident.onnx"},
+            "road_accident": {"enabled": False, "model": "models/crash_type_model.onnx", "cameras": []},
         },
-        "storage": {
-            "timescaledb": {"enabled": False, "dsn": ""},
-            "qdrant":      {"enabled": False, "url": "http://localhost:6333", "collection": "alerts"},
-            "redis":       {"enabled": False, "url": "redis://localhost:6379"},
-        },
-        "federated": {"enabled": False, "server_url": ""},
-        "dashboard":  {"enabled": False, "host": "0.0.0.0", "port": 8000},
     })
 
     @model_validator(mode="after")
@@ -250,7 +247,7 @@ def _expand_env_vars(content: str) -> str:
     def replace(match):
         var_name = match.group(1)
         default_val = match.group(2) if match.group(2) is not None else ""
-        return os.environ.get(var_name, default_val)
+        return os.environ.get(var_name) or default_val   # empty VAR= in .env falls back to default
     return pattern.sub(replace, content)
 
 

@@ -141,10 +141,8 @@ _qdrant_client: AsyncQdrantClient | None = None
 def get_qdrant_client() -> AsyncQdrantClient:
     """
     Returns a shared async Qdrant client.
-    Collection creation/existence is handled separately in
-    scripts/init_qdrant.py (run once before first use) — this
-    function only returns the connection, it does not assume
-    collections already exist.
+    Collections are created at startup by ensure_qdrant_collections()
+    (main.py lifespan) — this function only returns the connection.
     """
     global _qdrant_client
     if _qdrant_client is None:

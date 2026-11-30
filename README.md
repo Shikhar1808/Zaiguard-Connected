@@ -51,7 +51,7 @@ This repository integrates two core components:
 
 | Component | Status | Details |
 |---|---|---|
-| **Multi-Camera Ingestion** | ✅ Complete | Ingests RTSP, webcam, HTTP streams, or video files with auto-fallback. |
+| **Multi-Camera Ingestion** | ✅ Complete | Ingests RTSP, webcam, HTTP streams, or video files. A camera that fails shows NO INPUT and retries — it is never replaced by another feed. |
 | **YOLOv8 ONNX Backbone** | ✅ Complete | Runs YOLOv8 detections using ONNX Runtime with CUDA GPU/CPU fallback. |
 | **ByteTrack Tracking** | ✅ Complete | Tracks people across frames with stable IDs. |
 | **Re-ID Model Extraction** | 🚫 Removed | Removed the redundant local ONNX Re-ID appearance embedding extractor to align with the active integration (the Alert Engine automatically generates 384-d semantic embeddings from description text). |
@@ -141,6 +141,6 @@ uv run pytest tests/
 ---
 
 ## 📂 Repository Documentation Guide
-* **[INTEGRATION_GUIDE.md](file:///c:/Users/saxen/Desktop/work/capstone/newMix/INTEGRATION_GUIDE.md)**: Deep dive into the integration protocol, schema versioning, and client configuration.
-* **[Zaiguard-Prototype/remainingShikhar.md](file:///c:/Users/saxen/Desktop/work/capstone/newMix/Zaiguard-Prototype/remainingShikhar.md)**: Task list tracker detailing completed items and future tasks.
-* **[Zaiguard-Prototype/FUTURE_IMPLEMENTATION_GUIDE.md](file:///c:/Users/saxen/Desktop/work/capstone/newMix/Zaiguard-Prototype/FUTURE_IMPLEMENTATION_GUIDE.md)**: Architectural guide for upcoming features (dashboard, storage adapters, federated learning).
+* **[INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)**: Deep dive into the integration protocol, schema versioning, and client configuration.
+* **[Zaiguard-Prototype/remainingShikhar.md](Zaiguard-Prototype/remainingShikhar.md)**: Task list tracker detailing completed items and future tasks.
+* **[Zaiguard-Prototype/FUTURE_IMPLEMENTATION_GUIDE.md](Zaiguard-Prototype/FUTURE_IMPLEMENTATION_GUIDE.md)**: Architectural guide for upcoming features (dashboard, storage adapters, federated learning).

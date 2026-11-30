@@ -49,6 +49,7 @@ suppression layers.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
@@ -57,7 +58,7 @@ from datetime import datetime, timedelta, timezone
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.http import models as qmodels
 
-from config.settings import settings
+from config.settings import settings, to_site_time
 from config.thresholds import config_loader
 from models.schemas import AlertEvent, RawDetectionEvent
 
@@ -141,8 +142,9 @@ def build_alert_description(event: AlertEvent | RawDetectionEvent) -> str:
         hour = event.hour_of_day
         day_idx = event.day_of_week
     else:
-        hour = event.timestamp.hour
-        day_idx = event.timestamp.weekday()
+        local = to_site_time(event.timestamp)
+        hour = local.hour
+        day_idx = local.weekday()
 
     day_name = DAYS_OF_WEEK[day_idx] if 0 <= day_idx <= 6 else "Unknown"
 
@@ -327,7 +329,8 @@ async def run_semantic_suppression_check(
 
     try:
         description = build_alert_description(event)
-        vector = active_embedder.encode(description)
+        # CPU-bound model call — keep it off the event loop
+        vector = await asyncio.to_thread(active_embedder.encode, description)
 
         results = await client.search(
             collection_name=settings.qdrant_collection_dismissed,
@@ -429,6 +432,7 @@ async def store_dismissed_alert(
     event: AlertEvent | RawDetectionEvent,
     permanent: bool = False,
     custom_embedder: SemanticEmbedder | None = None,
+    description: str | None = None,
 ) -> None:
     """
     Embeds and stores a dismissed alert vector in Qdrant.
@@ -457,8 +461,10 @@ async def store_dismissed_alert(
         else str(event.pipeline)
     )
 
-    description = build_alert_description(event)
-    vector = active_embedder.encode(description)
+    # Prefer the exact text embedded when the alert fired (stored in alert_log),
+    # so the dismissed vector matches future live descriptions.
+    description = description or build_alert_description(event)
+    vector = await asyncio.to_thread(active_embedder.encode, description)
     point_id = _to_point_id(alert_id)
 
     # TTL fields — must align with the filter in run_semantic_suppression_check

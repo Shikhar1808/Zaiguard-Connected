@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import logging
 
+from config.settings import to_site_time
 from layers.threshold_gate import ThresholdResult
 from models.schemas import AlertEvent, RawDetectionEvent, build_alert_id
 
@@ -80,12 +81,13 @@ def run_enrichment(
         pipeline=event.pipeline,
     )
 
+    local = to_site_time(event.timestamp)   # hour/day rules use the site clock, not UTC
     enriched = AlertEvent(
         alert_id=alert_id,
         source_event=event,
         effective_conf=threshold_result.effective_conf,
-        hour_of_day=event.timestamp.hour,
-        day_of_week=event.timestamp.weekday(),   # 0=Monday, 6=Sunday
+        hour_of_day=local.hour,
+        day_of_week=local.weekday(),   # 0=Monday, 6=Sunday
     )
 
     logger.debug(

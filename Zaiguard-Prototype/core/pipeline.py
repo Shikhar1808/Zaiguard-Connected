@@ -19,6 +19,7 @@ from __future__ import annotations
 import threading
 import time
 
+from classifiers.road_accident import RoadAccidentClassifier
 from classifiers.unauth_access import UnauthAccessClassifier
 from core.config_loader import AppConfig
 from core.logger import log
@@ -69,6 +70,14 @@ class Pipeline:
         self.runner.register(
             UnauthAccessClassifier(cfg.schedules, cfg.thresholds)
         )
+        acc_cfg = cfg.extensions.get("classifiers", {}).get("road_accident", {})
+        if acc_cfg.get("enabled"):
+            self.runner.register(RoadAccidentClassifier(
+                cfg.thresholds,
+                model_path=acc_cfg.get("model", "models/crash_type_model.onnx"),
+                camera_labels={c.camera_id: c.label for c in cfg.cameras},
+                cameras=acc_cfg.get("cameras") or [],
+            ))
         # self.runner.register(ViolenceClassifier(...))
 
         self.dedup = Deduplicator(

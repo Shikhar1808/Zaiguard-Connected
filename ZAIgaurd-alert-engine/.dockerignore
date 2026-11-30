@@ -16,3 +16,4 @@ tests/
 test_localsystem.txt
 docker-compose.yml
 Dockerfile
+.model_cache/

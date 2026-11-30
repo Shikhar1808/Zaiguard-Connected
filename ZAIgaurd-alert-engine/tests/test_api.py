@@ -228,3 +228,48 @@ class TestFeedbackEndpoint:
         }
         res = await async_client.post("/feedback", json=feedback_payload)
         assert res.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_dismiss_is_hour_scoped_marks_alert_and_is_idempotent(self, async_client: httpx.AsyncClient):
+        from sqlalchemy import text
+        camera_id = f"CAM_TEST_API_DIS2_{uuid.uuid4().hex[:6]}"
+        ts = datetime(2026, 6, 8, 2, 30, tzinfo=timezone.utc)   # tests run with UTC site clock
+        res = await async_client.post("/events", json={
+            "pipeline": "accident", "raw_confidence": 0.95, "camera_id": camera_id,
+            "zone_id": "default", "zone_label": "Dock", "timestamp": ts.isoformat(),
+        })
+        alert = res.json()["alert"]
+        assert alert is not None
+        alert_id = alert["alert_id"]
+        try:
+            body = {"alert_id": alert_id, "action": "dismiss"}
+            assert (await async_client.post("/feedback", json=body)).json()["status"] == "dismissed"
+            assert (await async_client.post("/feedback", json=body)).json()["status"] == "already_dismissed"
+
+            async with db_session_scope() as session:
+                rules = (await session.execute(text(
+                    "SELECT hour_start, hour_end FROM suppression_rules WHERE camera_id = :c"),
+                    {"c": camera_id})).fetchall()
+                log = (await session.execute(text(
+                    "SELECT operator_action, description FROM alert_log WHERE alert_id = :a"),
+                    {"a": alert_id})).fetchone()
+            assert rules == [(2, 2)]                     # one rule, only for 02:00
+            assert log[0] == "dismissed"
+            assert log[1] and camera_id in log[1]        # description stored for the embedding
+        finally:
+            await cleanup_alert_log(alert_id)
+            await cleanup_suppression_rule_by_camera(camera_id)
+
+
+class TestApiKey:
+
+    @pytest.mark.asyncio
+    async def test_writes_require_key_when_configured(self, async_client: httpx.AsyncClient, monkeypatch):
+        from config.settings import settings
+        monkeypatch.setattr(settings, "api_key", "s3cret")
+        body = {"alert_id": "nope", "action": "confirm"}
+        assert (await async_client.post("/feedback", json=body)).status_code == 401
+        assert (await async_client.put("/config/reload")).status_code == 401
+        ok = await async_client.post("/feedback", json=body, headers={"X-API-Key": "s3cret"})
+        assert ok.status_code == 404                     # past auth, alert just doesn't exist
+        assert (await async_client.get("/health")).status_code in (200, 503)   # reads stay open

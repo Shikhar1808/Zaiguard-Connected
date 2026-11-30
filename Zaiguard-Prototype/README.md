@@ -40,7 +40,7 @@ attack, road accident) can be added without touching existing code — see
 ## What this does right now
 
 - Reads **any number of cameras** simultaneously (RTSP, webcam, video
-  file, or HTTP stream — each with its own auto-fallback chain), minimum 1
+  file, or HTTP stream — a failed source shows NO INPUT and retries), minimum 1
 - Runs YOLOv8 object detection via ONNX Runtime (GPU if available, CPU otherwise)
 - Tracks people across frames with ByteTrack (stable IDs)
 - Extracts rich embeddings per tracked person (128-d/512-d appearance, 6-d spatial, 4-d temporal) for future cross-camera re-identification and complex similarity search
@@ -232,7 +232,7 @@ for the legacy per-frame JPEG sequence if needed.
 ```
 core/            shared infrastructure — config loading, packet schemas,
                  logging, the thread/queue pipeline orchestrator
-ingestion/       camera reading (N cameras), source fallback chain,
+ingestion/       camera reading (N cameras), source resolution,
                  connection status tracking, motion-gated sampling
 inference/       ONNX backbone + ByteTrack, re-ID feature extractor,
                  classifier runner
@@ -304,8 +304,8 @@ camera has `enabled: true`.
 That camera's source (RTSP/file/HTTP, then recordings folder, then device
 scan 0-7) could not be opened on the most recent attempt. It keeps
 retrying every 5 seconds in the background — other cameras are unaffected.
-See `docs/MULTI_CAMERA.md` for the full fallback chain and the related
-"stalled" case (connected but no recent frames).
+The preview also shows NO INPUT for the "stalled" case (connected but
+no recent frames).
 
 **Config validation error: "Schedule references unknown camera_id"**
 Every `camera_id` in `schedules.yaml` must also exist in `cameras.yaml`.

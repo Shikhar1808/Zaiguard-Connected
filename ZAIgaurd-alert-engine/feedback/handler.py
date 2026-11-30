@@ -61,9 +61,9 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config.settings import to_site_time
 from layers.dedup import build_dedup_key
-from layers.suppression.exact_rules import write_suppression_rule
-from models.schemas import AlertEvent, DashboardAlert, OperatorAction, OperatorFeedback, RawDetectionEvent
+from models.schemas import DashboardAlert, OperatorAction, OperatorFeedback, RawDetectionEvent
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +80,7 @@ async def process_feedback(
     alert: DashboardAlert,
     session: AsyncSession,
     redis_client: Redis | None = None,
+    description: str | None = None,
 ) -> dict:
     """
     Processes operator feedback for a DashboardAlert.
@@ -104,7 +105,7 @@ async def process_feedback(
     A dict summarising what was done, returned to the caller.
     """
     if feedback.action == OperatorAction.DISMISS:
-        return await _handle_dismiss(feedback, alert, session, redis_client)
+        return await _handle_dismiss(feedback, alert, session, description)
     else:
         return await _handle_confirm(feedback, alert, session, redis_client)
 
@@ -117,7 +118,7 @@ async def _handle_dismiss(
     feedback: OperatorFeedback,
     alert: DashboardAlert,
     session: AsyncSession,
-    redis_client: Redis | None,
+    description: str | None = None,
 ) -> dict:
     """
     Dismiss: write suppression rule + outbox row in ONE transaction.
@@ -126,6 +127,13 @@ async def _handle_dismiss(
     call store_dismissed_alert() later — it does not need to re-query
     Postgres for the alert's details.
     """
+    already = await session.execute(
+        text("SELECT 1 FROM alert_log WHERE alert_id = :id AND operator_action = 'dismissed'"),
+        {"id": feedback.alert_id},
+    )
+    if already.first() is not None:
+        return {"status": "already_dismissed", "alert_id": feedback.alert_id}
+
     permanent = feedback.permanent
     expires_at = (
         None if permanent
@@ -135,6 +143,7 @@ async def _handle_dismiss(
     # Build outbox payload before the transaction so we don't
     # call any I/O inside the transaction block itself.
     outbox_payload = _build_outbox_payload(alert, permanent)
+    outbox_payload["description"] = description
 
     # ── Single Postgres transaction: rule + outbox ────────────
     # Both inserts happen atomically. If either fails, neither
@@ -178,13 +187,14 @@ async def _write_dismiss_transaction(
 
     Returns the newly created rule UUID.
     """
-    # 1. Write the suppression rule
+    # 1. Write the suppression rule — scoped to the alert's site-local hour,
+    #    so one dismiss never mutes the camera around the clock.
     rule_stmt = text("""
         INSERT INTO suppression_rules
             (camera_id, pipeline, zone_id, hour_start, hour_end,
              days_mask, expires_at, source, created_at)
         VALUES
-            (:camera_id, :pipeline, :zone_id, NULL, NULL,
+            (:camera_id, :pipeline, :zone_id, :hour, :hour,
              NULL, :expires_at, 'manual', :created_at)
         RETURNING id::text
     """)
@@ -195,11 +205,20 @@ async def _write_dismiss_transaction(
             "camera_id":  alert.camera_id,
             "pipeline":   alert.pipeline.value,
             "zone_id":    alert.zone_id,
+            "hour":       to_site_time(alert.timestamp).hour,
             "expires_at": expires_at,
             "created_at": datetime.now(timezone.utc),
         },
     )
     rule_id = rule_result.fetchone()[0]
+
+    await session.execute(
+        text("""
+            UPDATE alert_log SET operator_action = 'dismissed', action_at = :now
+            WHERE alert_id = :alert_id
+        """),
+        {"alert_id": alert.alert_id, "now": datetime.now(timezone.utc)},
+    )
 
     # 2. Write the outbox row (pending Qdrant write)
     outbox_stmt = text("""
@@ -277,7 +296,7 @@ async def _handle_confirm(
     # producing fresh alerts rather than being silenced by burst dedup
     dedup_key_cleared = False
     if redis_client is not None:
-        dedup_key = f"{alert.camera_id}:{alert.zone_id}:{alert.pipeline.value}"
+        dedup_key = build_dedup_key(alert)   # same key Layer 3 writes (camera:zone:pipeline)
         deleted = await redis_client.delete(dedup_key)
         dedup_key_cleared = bool(deleted)
 
@@ -401,6 +420,7 @@ async def _process_embedding_row(payload: dict, qdrant_client) -> None:
         alert_id=payload["alert_id"],
         event=raw,
         permanent=payload.get("is_permanent", False),
+        description=payload.get("description"),
     )
 
 

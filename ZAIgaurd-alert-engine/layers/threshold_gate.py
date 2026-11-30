@@ -33,6 +33,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from config.settings import to_site_time
 from config.thresholds import ThresholdConfigLoader, config_loader
 from models.schemas import Pipeline, RawDetectionEvent
 
@@ -98,7 +99,7 @@ async def run_threshold_gate(
     # time comparison). Only hits the DB when the TTL has expired.
     await loader.ensure_fresh()
 
-    hour = event.timestamp.hour
+    hour = to_site_time(event.timestamp).hour   # rules are in site-local hours
 
     effective_threshold = loader.get_effective_threshold(
         pipeline=event.pipeline.value,

@@ -2,6 +2,8 @@
 
 > **System Overview:** ZaiGuard is an end-to-end, multi-layer AI-powered surveillance and event filtering ecosystem. It bridges Edge Analytics Nodes (multi-camera ingestion, YOLOv8 object detection, ByteTrack tracking, multi-classifier event detection, and edge deduplication) with a Central Middleware Alert Engine (5-layer filtering, sensitivity control, Redis burst suppression, Postgres rule filtering, Qdrant semantic vector search, and alert tiering), backed by a Web Dashboard and a Federated Learning loop.
 
+> **Build status (Nov 2026):** Edge node and alert engine are implemented. Anything labelled **(planned)** — the web dashboard, the Redis alert stream, auto-promotion of rules, the `confirmed_alerts` collection, the violence / dog_attack classifiers, and federated learning — is not built yet.
+
 ---
 
 ## 📐 Table of Diagrams
@@ -10,8 +12,8 @@
 2. [Edge Processing Node Pipeline Architecture (`Zaiguard-Prototype`)](#2-edge-processing-node-pipeline-architecture)
 3. [Central 5-Layer Middleware Alert Engine (`ZAIgaurd-alert-engine`)](#3-central-5-layer-middleware-alert-engine)
 4. [Storage Infrastructure & Feedback Loop Architecture](#4-storage-infrastructure--feedback-loop-architecture)
-5. [Web Dashboard & Operator Interaction Architecture](#5-web-dashboard--operator-interaction-architecture)
-6. [Federated Learning & Distributed Weight Aggregation](#6-federated-learning--distributed-weight-aggregation)
+5. [Web Dashboard & Operator Interaction Architecture](#5-web-dashboard--operator-interaction-architecture-planned)
+6. [Federated Learning & Distributed Weight Aggregation](#6-federated-learning--distributed-weight-aggregation-planned)
 7. [End-to-End Detection to Resolution Sequence Diagram](#7-end-to-end-detection-to-resolution-sequence-diagram)
 
 ---
@@ -51,11 +53,11 @@ flowchart TD
         CLS["Multi-Event Classifiers"]
         DEDUP["Edge Deduplicator"]
         CLIENT["Async Alert Client"]
-        FL_C["FL Client (fl_client)"]
+        FL_C["FL Client (planned)"]
     end
 
     subgraph NET["🌐 Transport & Network Bridge"]
-        HTTPS["Async REST API (POST /events)"]
+        HTTPS["REST API (POST /events, X-API-Key)"]
         TUNNEL["Tailscale / WireGuard Tunnel"]
     end
 
@@ -69,19 +71,19 @@ flowchart TD
     end
 
     subgraph DB["🗄️ Storage & Vector Infrastructure"]
-        REDIS[("Redis Cache<br/>• Dedup Keys<br/>• Event Stream")]
+        REDIS[("Redis Cache<br/>• Dedup Keys<br/>• Event Stream (planned)")]
         PG[("PostgreSQL / TimescaleDB<br/>• alert_log Hypertable<br/>• suppression_rules")]
         QDRANT[("Qdrant Vector DB<br/>• dismissed_alerts (384-d)")]
     end
 
-    subgraph DASH["📊 Web Dashboard & UI"]
+    subgraph DASH["📊 Web Dashboard & UI (planned)"]
         DASH_BE["FastAPI Dashboard Server"]
         WS["WebSocket Stream (/ws/alerts)"]
         NEXT_UI["Next.js Frontend UI"]
         USER["👤 Security Operator"]
     end
 
-    subgraph FL["🤖 Federated Learning System"]
+    subgraph FL["🤖 Federated Learning System (planned)"]
         FL_S["FedAvg Aggregation Server"]
     end
 
@@ -100,15 +102,16 @@ flowchart TD
     L4 <-->|Vector ANN Search| QDRANT
 
     L5 -->|Persist Alert| PG
-    L5 -->|Publish Event| REDIS
+    L5 -.->|Publish Event (planned)| REDIS
 
     REDIS -->|Stream Push| DASH_BE
     DASH_BE -->|WebSocket| WS --> NEXT_UI
     NEXT_UI <--> USER
 
     USER -->|Feedback: Dismiss / Confirm| DASH_BE
-    DASH_BE -->|Add Rule| PG
-    DASH_BE -->|Add Vector| QDRANT
+    DASH_BE -->|POST /feedback| API
+    API -->|Hour-scoped rule + outbox| PG
+    API -.->|Outbox worker: add vector| QDRANT
 
     EDGE -.->|Weights Delta| FL_C <--> FL_S
 ```
@@ -140,7 +143,7 @@ flowchart LR
     subgraph INGEST["1. Camera Ingestion Thread"]
         CAM_CFG["config/cameras.yaml"]
         RESOLVER["Source Resolver"]
-        FALLBACK["Fallback Chain:<br/>RTSP ➔ File ➔ HTTP ➔ USB"]
+        FALLBACK["Configured source only<br/>(device / RTSP / HTTP / file)<br/>retry every 5 s, never a substitute feed"]
         NO_INP["NO INPUT Renderer"]
     end
 
@@ -152,15 +155,15 @@ flowchart LR
 
     subgraph CLASSIFY["3. Classifier Pipeline"]
         UNAUTH["unauth_access<br/>(schedules.yaml)"]
-        VIOLENCE["violence<br/>(Motion/Pose Graph)"]
-        DOG["dog_attack<br/>(Proximity IoU)"]
-        ACCIDENT["road_accident<br/>(Trajectory History)"]
+        VIOLENCE["violence (planned)"]
+        DOG["dog_attack (planned)"]
+        ACCIDENT["road_accident<br/>(crash_type_model.onnx,<br/>32-frame clip ResNet18)"]
     end
 
     subgraph POST["4. Edge Postproc & Sinks"]
-        GATE["Two-Gate Deduplicator<br/>(Confidence + Cooldown)"]
+        GATE["Two-Gate Deduplicator<br/>(per-type Confidence + Cooldown)<br/>+ alert snapshot JPEG"]
         CONF_ALERT["ConfirmedAlert Object"]
-        HTTP_OUT["Async AlertEngineClient"]
+        HTTP_OUT["AlertEngineClient<br/>(background sender,<br/>unsent.jsonl spool + retry)"]
         PREVIEW["Live OpenCV Preview"]
         LOCAL_LOG["Local Storage Sinks<br/>• MP4 Clips & Snapshot JPEGs<br/>• alert_log.jsonl"]
     end
@@ -214,13 +217,13 @@ flowchart TD
     end
 
     subgraph L2_ENRICH["Layer 2: Event Enrichment"]
-        ENRICH["Assemble AlertEvent Object<br/>• Generate Idempotent UUID<br/>• Precompute Hour/Day Attributes"]
+        ENRICH["Assemble AlertEvent Object<br/>• Deterministic SHA-256 alert_id<br/>• Hour/Day in site-local time"]
     end
 
     subgraph L3_DEDUP["Layer 3: Redis Burst Deduplication"]
         KEY["Dedup Key: camera_id:zone_id:event_type"]
-        CHECK_REDIS{"Redis Key Exists?"}
-        CHECK_SPIKE{"New Conf - Stored Conf ≥ 0.15?<br/>(Hysteresis Escalation)"}
+        CHECK_REDIS{"Redis Key Exists?<br/>(atomic SET NX)"}
+        CHECK_SPIKE{"New Conf - Stored Conf ≥ escalation_delta?<br/>(0.15 seeded)"}
         SET_TTL["Set Redis Key with Event TTL"]
     end
 
@@ -241,7 +244,7 @@ flowchart TD
     subgraph L5_DISPATCH["Layer 5: Tiering & Persistence"]
         TIER["Assign Severity Tier (CRITICAL / HIGH / MEDIUM / LOW)"]
         SAVE_PG["Persist to PostgreSQL alert_log"]
-        PUB_STREAM["Publish to Redis Event Stream"]
+        PUB_STREAM["Publish to Redis Event Stream (planned)"]
     end
 
     DROP["❌ DROP EVENT (Log Suppression Reason)"]
@@ -294,18 +297,18 @@ flowchart TD
     subgraph STORES["🗄️ Database & Cache Infrastructure"]
         subgraph REDIS_BOX["Redis (In-Memory RAM)"]
             R_KEYS["TTL Dedup Keys"]
-            R_PUB["Pub/Sub Event Stream"]
+            R_PUB["Pub/Sub Event Stream (planned)"]
         end
 
         subgraph PG_BOX["PostgreSQL / TimescaleDB (Disk)"]
             PG_LOG["alert_log Hypertable"]
             PG_RULES["suppression_rules Table"]
-            PG_OUTBOX["outbox_events Table"]
+            PG_OUTBOX["outbox Table"]
         end
 
         subgraph QDRANT_BOX["Qdrant Vector Database (Vector Index)"]
             Q_DISMISS["dismissed_alerts Collection (384-d HNSW)"]
-            Q_CONFIRM["confirmed_alerts Collection (384-d HNSW)"]
+            Q_CONFIRM["confirmed_alerts Collection (planned)"]
         end
     end
 
@@ -316,25 +319,26 @@ flowchart TD
 
         FEEDBACK_SVC["Feedback Processing Handler"]
         WORKER["Async Outbox Worker"]
-        PROMOTION["Background Job: Auto-Promote Rules<br/>(Promotes if dismissed 5+ times)"]
+        PROMOTION["Background Job: Auto-Promote Rules (planned)"]
     end
 
     %% Flows
     UI_ACTION --> ACT_DISMISS & ACT_CONFIRM
     ACT_DISMISS & ACT_CONFIRM --> FEEDBACK_SVC
 
-    FEEDBACK_SVC -->|1. Insert Rule & Outbox Record| PG_RULES & PG_OUTBOX
+    FEEDBACK_SVC -->|1. Insert hour-scoped Rule & Outbox Record| PG_RULES & PG_OUTBOX
+    FEEDBACK_SVC -->|Mark dismissed| PG_LOG
     PG_OUTBOX --> WORKER -->|2. Embed & Upsert Vector| Q_DISMISS
 
     FEEDBACK_SVC -->|Update Status = CONFIRMED| PG_LOG
     FEEDBACK_SVC -->|Clear Lock Key| R_KEYS
 
-    PG_LOG --> PROMOTION -->|Auto-Promote| PG_RULES
+    PG_LOG -.-> PROMOTION -.->|Auto-Promote| PG_RULES
 ```
 
 ---
 
-## 5. Web Dashboard & Operator Interaction Architecture
+## 5. Web Dashboard & Operator Interaction Architecture (planned)
 
 Clean component layout showing FastAPI dashboard endpoints interacting with Next.js UI views and real-time WebSockets.
 
@@ -398,7 +402,7 @@ flowchart LR
 
 ---
 
-## 6. Federated Learning & Distributed Weight Aggregation
+## 6. Federated Learning & Distributed Weight Aggregation (planned)
 
 Clean flowchart showing edge nodes fine-tuning local classifier heads while sharing weight deltas with the central FedAvg server.
 
@@ -476,21 +480,21 @@ sequenceDiagram
     Cam->>Edge: Capture RTSP Video Frame
     Edge->>Edge: YOLOv8 Detection & ByteTrack
     Edge->>Edge: Validate Time Schedule (Violation Detected)
-    Edge->>Edge: Sliding Window Threshold Reached (7/10 frames)
+    Edge->>Edge: Sliding Window Threshold Reached (≥60% of last 7 frames)
 
     Note over Edge, Mid: Phase 2: Async HTTP Dispatch
-    Edge->>Mid: POST /events (RawDetectionEvent)
+    Edge->>Mid: POST /events (RawDetectionEvent, X-API-Key)
 
     Note over Mid: Phase 3: 5-Layer Filtering Pipeline
     Mid->>Mid: Layer 1: Check Sensitivity (Conf ≥ Effective Threshold)
     Mid->>Mid: Layer 2: Enrich Metadata (AlertEvent)
-    Mid->>Redis: Layer 3: GET dedup_key
+    Mid->>Redis: Layer 3: SET dedup_key NX EX ttl
     alt Key Active & No Escalation
         Redis-->>Mid: Key Exists
         Mid->>Mid: Drop Event (Burst Suppressed)
     else Key Expired or Escalation Triggered
         Redis-->>Mid: Key Absent
-        Mid->>Redis: SETEX dedup_key TTL
+        Mid->>Redis: SETEX dedup_key TTL (escalation only)
         Mid->>PG: Layer 4A: Query suppression_rules
         alt Rule Match Found
             PG-->>Mid: Active Rule Matches
@@ -506,16 +510,16 @@ sequenceDiagram
                 Qdrant-->>Mid: No Similar Vector
                 Mid->>Mid: Layer 5: Assign Severity Tier (HIGH)
                 Mid->>PG: Persist to alert_log hypertable
-                Mid->>Redis: Publish to 'alerts' Stream
+                Mid-->>Redis: Publish to 'alerts' Stream (planned)
             end
         end
     end
 
-    Note over Redis, User: Phase 4: Dashboard Notification & Resolution
+    Note over Redis, User: Phase 4 (planned): Dashboard Notification & Resolution
     Redis->>UI: WebSocket Push Event
     UI->>User: Display Alert Banner + Sound Trigger
     User->>UI: View Alert & Play MP4 Clip
     User->>UI: Click "Dismiss"
-    UI->>Mid: POST /api/feedback (action: dismiss)
-    Mid->>PG: Insert Suppression Rule & Outbox Record
-    Mid->>Qdrant: Embed & Upsert Vector to dismissed_alerts
+    UI->>Mid: POST /feedback (action: dismiss, X-API-Key)
+    Mid->>PG: Insert hour-scoped Suppression Rule, Outbox Record, mark alert dismissed
+    Mid->>Qdrant: Outbox worker (≤5 s): embed stored description, upsert to dismissed_alerts

@@ -2,6 +2,8 @@
 postproc/deduplicator.py
 
 Two-gate filter + cross-camera deduplication.
+Saves the annotated alert snapshot (outputs/clips/YYYY-MM-DD/<id>.jpg) so
+snapshot_path is set before any sink sees the alert, preview or not.
 Pushes ConfirmedAlerts to TWO queues:
   - confirmed_alerts  →  Alerter (JSONL + JSON writing)
   - preview_alerts    →  PreviewRenderer (flash + clip save)
@@ -16,6 +18,8 @@ import time
 import uuid
 from collections import defaultdict
 from pathlib import Path
+
+import cv2
 
 from core.config_loader import ThresholdConfig
 from core.logger import log
@@ -40,15 +44,19 @@ class Deduplicator(threading.Thread):
         self.stop_event          = stop_event
         self.cfg                 = thresholds
         self.save_clips          = save_clips
+        self._clip_dir           = Path(output_dir) / "clips"
 
         # (event_type, camera_id) → last confirmed timestamp
         self._last_global: dict[tuple, float] = defaultdict(float)
 
+    # event_type → ThresholdConfig field prefix
+    _PREFIX = {"unauth_access": "unauth", "road_accident": "accident"}
+
     def _min_conf(self, event_type: str) -> float:
-        return self.cfg.unauth_min_confidence
+        return getattr(self.cfg, f"{self._PREFIX.get(event_type, 'unauth')}_min_confidence")
 
     def _global_cooldown(self, event_type: str) -> float:
-        return self.cfg.unauth_global_cooldown_s
+        return getattr(self.cfg, f"{self._PREFIX.get(event_type, 'unauth')}_global_cooldown_s")
 
     def _global_key(self, c: AlertCandidate) -> tuple:
         return (c.event_type, c.camera_id)
@@ -59,6 +67,25 @@ class Deduplicator(threading.Thread):
 
     def _touch(self, c: AlertCandidate) -> None:
         self._last_global[self._global_key(c)] = time.time()
+
+    def _save_snapshot(self, c: AlertCandidate, alert_id: str) -> str | None:
+        frame = c._frame
+        if frame is None:
+            return None
+        try:
+            img = frame.copy()
+            x1, y1, x2, y2 = c.meta.bbox
+            cv2.rectangle(img, (x1, y1), (max(x1, x2 - 1), max(y1, y2 - 1)), (30, 30, 220), 2)
+            cv2.putText(img, f"{c.event_type} {c.confidence:.2f} {c.meta.wall_time}",
+                        (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (30, 30, 220), 2, cv2.LINE_AA)
+            day_dir = self._clip_dir / time.strftime("%Y-%m-%d", time.localtime(c.timestamp))
+            day_dir.mkdir(parents=True, exist_ok=True)   # date folder → StorageCleanup removes it
+            path = day_dir / f"{alert_id[:8]}.jpg"
+            cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, self.cfg.snapshot_jpeg_quality])
+            return str(path)
+        except Exception as exc:
+            log.warning("Snapshot save failed: {}", exc)
+            return None
 
     def run(self) -> None:
         log.info("Deduplicator started")
@@ -94,8 +121,8 @@ class Deduplicator(threading.Thread):
                 track_id=c.track_id,
                 confidence=c.confidence,
                 zone_id=c.zone_id,
-                clip_path=None,       # set by PreviewRenderer after saving
-                snapshot_path=None,   # set by PreviewRenderer after saving
+                clip_path=None,       # clips are written later by PreviewRenderer
+                snapshot_path=self._save_snapshot(c, alert_id) if self.save_clips else None,
                 embeddings=c.embeddings,
                 meta=c.meta,
                 extra=c.extra,

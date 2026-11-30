@@ -205,8 +205,8 @@ class OutboxRow(Base):
     to solve the dual-write problem between Postgres and Qdrant.
 
     Written in the SAME transaction as a suppression_rules insert.
-    A background worker (scripts/auto_promote.py or a dedicated
-    outbox worker, Step 10) reads unprocessed rows and performs
+    The outbox worker in main.py (feedback.handler.process_outbox_batch)
+    reads unprocessed rows every 5 s and performs
     the corresponding Qdrant write, retrying on failure.
     """
     __tablename__ = "outbox"

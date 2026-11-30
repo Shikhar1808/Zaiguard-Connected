@@ -40,32 +40,32 @@ paths:
   # as a never-ending RTSP stream on rtsp://localhost:8554/cam_01
   cam_01:
     source: publisher
-    runOnReady: >
+    runOnInit: >
       ffmpeg -re -stream_loop -1
       -i /recordings/entrance.mp4
       -c copy
       -f rtsp rtsp://localhost:8554/cam_01
-    runOnReadyRestart: yes
+    runOnInitRestart: yes
 
   # ─── Simulated Camera 2 — loops a different video ────────────────────────
   cam_02:
     source: publisher
-    runOnReady: >
+    runOnInit: >
       ffmpeg -re -stream_loop -1
       -i /recordings/server_room.mp4
       -c copy
       -f rtsp rtsp://localhost:8554/cam_02
-    runOnReadyRestart: yes
+    runOnInitRestart: yes
 
   # ─── Simulated Camera 3 — loops a third video ───────────────────────────
   cam_03:
     source: publisher
-    runOnReady: >
+    runOnInit: >
       ffmpeg -re -stream_loop -1
       -i /recordings/parking.mp4
       -c copy
       -f rtsp rtsp://localhost:8554/cam_03
-    runOnReadyRestart: yes
+    runOnInitRestart: yes
 
   # ─── Phone Camera (Android IP Webcam / iOS) ──────────────────────────────
   # Uncomment and set the IP to your phone's address.

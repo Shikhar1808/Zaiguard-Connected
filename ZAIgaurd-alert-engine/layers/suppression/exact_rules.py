@@ -18,9 +18,10 @@ Two sources:
 1. Manual — operator explicitly creates a rule from the dashboard
    (e.g. "suppress violence from CAM_07 in gym_east 16:00–19:00
    on weekdays"). These have source='manual'.
-2. Auto-promoted — the background job in scripts/auto_promote.py
-   detects when the same pattern has been dismissed 5+ times and
-   automatically promotes it to a permanent rule. source='auto_promoted'.
+2. Operator dismiss — feedback/handler.py writes a rule scoped to the
+   dismissed alert's hour (source='manual').
+   source='auto_promoted' is reserved in the schema for a planned job that
+   promotes repeatedly dismissed patterns; it is not implemented yet.
 
 Both are stored identically in suppression_rules and checked the
 same way here.
@@ -217,7 +218,7 @@ async def write_suppression_rule(
 
     Called by feedback/handler.py (Step 10) when:
     - An operator dismisses an alert (source='manual')
-    - auto_promote.py promotes a repeated pattern (source='auto_promoted')
+    - a future auto-promotion job (source='auto_promoted', not built yet)
 
     Returns the UUID of the newly created rule so the feedback
     handler can include it in the outbox payload for Qdrant write-back.

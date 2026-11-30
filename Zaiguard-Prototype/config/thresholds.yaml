@@ -14,12 +14,6 @@ thresholds:
   backbone_conf: 0.40       # minimum detection confidence to keep a box
   backbone_nms_iou: 0.45
 
-  # ── feature extractor (appearance embeddings for re-ID) ───────────────────
-  # Feature extractor model (disabled/optional for Part 2)
-  # feature_extractor_model: weights/reid.onnx
-  # appearance_embedding_dim: 128
-  # feature_extractor_input_size: [128, 256]
-
   # ── motion gate ────────────────────────────────────────────────────────────
   motion_threshold: 3.0     # mean pixel diff — filters minor lighting noise & static frames
   motion_sample_fps: 5      # 5 FPS (200ms interval) retained for reliable event tracking
@@ -47,6 +41,21 @@ thresholds:
   # Raise to require higher certainty before persisting to disk / storage.
   unauth_min_confidence: 0.50
 
+  # ── road_accident (models/crash_type_model.onnx) ─────────────────────────────
+  # Model input: 32 frames × 3×224×224 (RGB, ImageNet-normalised) → 5 logits.
+  accident_clip_len: 32          # frames per inference (fixed by the model)
+  accident_stride: 8             # run model every N sampled frames per camera (~0.25s CPU each)
+  accident_score: 0.60           # crash prob (1 − p[no_crash]) for one inference to count as a hit
+  accident_window: 3             # recent inferences considered
+  accident_min_hits: 2           # hits within window needed to fire
+  accident_cooldown_s: 60.0      # per-camera classifier cooldown
+  accident_global_cooldown_s: 60.0
+  accident_min_confidence: 0.60  # deduplicator gate
+  # Output index order of the model. Placeholder names — replace with the real
+  # class names from training. accident_negative_class = index of "no crash".
+  accident_class_labels: [no_crash, crash_type_1, crash_type_2, crash_type_3, crash_type_4]
+  accident_negative_class: 0
+
   # ── clip / snapshot settings ─────────────────────────────────────────────────
   clip_fps: 5                    # frames saved per second in clip
   clip_pre_s: 3                  # seconds of pre-alert buffer kept per camera
@@ -61,19 +70,21 @@ thresholds:
 extensions:
   alert_engine:
     enabled: true
-    url: "http://localhost:8000"
+    url: "${ALERT_ENGINE_URL:http://localhost:8000}"
+    api_key: "${ALERT_ENGINE_API_KEY:}"   # must equal API_KEY in the engine's .env
     timeout_s: 5
 
-#   classifiers:
+  classifiers:
+    road_accident:
+      enabled: true
+      model: models/crash_type_model.onnx
+      cameras: []                # camera_ids to watch; empty = all enabled cameras
 #     violence:
 #       enabled: false
 #       model: weights/violence.onnx
 #     dog_attack:
 #       enabled: false
 #       model: weights/dog_attack.onnx
-#     road_accident:
-#       enabled: false
-#       model: weights/road_accident.onnx
 #   storage:
 #     timescaledb:
 #       enabled: false

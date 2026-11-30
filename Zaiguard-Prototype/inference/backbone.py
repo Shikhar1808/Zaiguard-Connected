@@ -109,8 +109,10 @@ def _postprocess_standard(boxes, scores, labels, sx, sy, conf_thr, nms_iou):
     keep: list[int] = []
     for cls in np.unique(labels):
         idx = np.where(labels == cls)[0]
+        b = boxes[idx]
+        xywh = np.column_stack([b[:, 0], b[:, 1], b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]])   # NMSBoxes wants x,y,w,h
         nms_idx = cv2.dnn.NMSBoxes(
-            boxes[idx].tolist(), scores[idx].tolist(), conf_thr, nms_iou,
+            xywh.tolist(), scores[idx].astype(float).tolist(), conf_thr, nms_iou,
         )
         if len(nms_idx):
             keep.extend(idx[np.array(nms_idx).flatten()])
@@ -124,10 +126,11 @@ def _postprocess_yolov8(raw, sx, sy, conf_thr, nms_iou):
     labels = cls_scores.argmax(axis=1)
     scores = cls_scores[np.arange(len(labels)), labels]
     boxes = np.zeros_like(xywh)
-    boxes[:, 0] = (xywh[:, 0] - xywh[:, 2] / 2) * sx
-    boxes[:, 1] = (xywh[:, 1] - xywh[:, 3] / 2) * sy
-    boxes[:, 2] = (xywh[:, 0] + xywh[:, 2] / 2) * sx
-    boxes[:, 3] = (xywh[:, 1] + xywh[:, 3] / 2) * sy
+    boxes[:, 0] = xywh[:, 0] - xywh[:, 2] / 2
+    boxes[:, 1] = xywh[:, 1] - xywh[:, 3] / 2
+    boxes[:, 2] = xywh[:, 0] + xywh[:, 2] / 2
+    boxes[:, 3] = xywh[:, 1] + xywh[:, 3] / 2
+    # model-space xyxy; _postprocess_standard scales to frame pixels (once)
     return _postprocess_standard(boxes, scores, labels.astype(float),
                                   sx, sy, conf_thr, nms_iou)
 

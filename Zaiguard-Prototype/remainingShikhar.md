@@ -1,209 +1,199 @@
-# Remaining Work — Surveillance System
+# Remaining Work — ZaiGuard (Prototype + Alert Engine)
 
-This document tracks everything left to build, organized by owner and
-priority. Read `PIPELINE_CONTRACT.md` first if you're implementing a new
-classifier — this document tells you *what* to build, that one tells you
-*how*.
+Single tracker for everything left to fix or build across both components.
+Updated **30 Nov 2026**, after the full audit, fixes, and an end-to-end test
+run: 53 prototype tests + 234 alert-engine tests passing, plus live
+engine ↔ prototype runs.
 
-For detailed implementation guides on future work (dashboard, storage,
-new pipelines, streaming setup), see **`FUTURE_IMPLEMENTATION_GUIDE.md`**.
+Each item has **What**, **Where**, and **Done when**, so it can be picked up
+directly. IDs (A1, B2, …) are stable — refer to them in commits and PRs.
+Implementation sketches for larger features are in
+`FUTURE_IMPLEMENTATION_GUIDE.md` (see the note in C1 about its snippet).
 
 ---
 
-## Current Project Status (as of July 2026)
+## ✅ Done (for reference)
 
-### ✅ Completed
-
-| Component | Status | Notes |
+| Area | Component | Notes |
 |---|---|---|
-| Multi-camera ingestion | ✅ Done | RTSP, webcam, file, HTTP — with auto-fallback chain |
-| Source resolver + fallback | ✅ Done | `ingestion/source_resolver.py` — tries RTSP → file → HTTP → device |
-| YOLOv8 ONNX backbone | ✅ Done | GPU if available, CPU fallback, PASSTHROUGH if no model |
-| ByteTrack tracking | ✅ Done | Stable track IDs across frames |
-| Re-ID feature extractor | 🚫 Removed | Bypassed local ONNX extractor (Alert Engine generates 384-d semantic description embeddings) |
-| Spatial + temporal embeddings | ✅ Done | 6-d spatial, 4-d temporal in every alert |
-| `unauth_access` classifier | ✅ Done | Sliding window + schedule-based detection |
-| Deduplicator (two-gate) | ✅ Done | Min confidence + cross-camera cooldown |
-| Alerter (3 sinks) | ✅ Done | Log line, compact JSONL, full JSON per alert |
-| Live preview (multi-camera) | ✅ Done | One window per camera, NO INPUT placeholder, alert flash |
-| Clip saving (MP4 + JPEG) | ✅ Done | Config-driven `clip_format: mp4` (default) or `jpeg_seq` |
-| Snapshot saving | ✅ Done | Annotated JPEG at moment of alert firing |
-| Config-driven clip/preview constants | ✅ Done | `clip_fps`, `clip_pre_s`, `clip_post_s` in `thresholds.yaml` |
-| Storage cleanup | ✅ Done | Auto-delete old clips/alerts based on `retention_days` |
-| Schema v1.3.0 | ✅ Done | Severity, frame_shape, track_duration, dashboard-ready metadata |
-| Unit tests: unauth_access | ✅ Done | `tests/test_unauth_access.py` |
-| Unit tests: deduplicator | ✅ Done | `tests/test_deduplicator.py` |
-| Unit tests: backbone | ✅ Done | `tests/test_backbone.py` |
-| Unit tests: source_resolver | ✅ Done | `tests/test_source_resolver.py` |
-| Unit tests: config_loader | ✅ Done | `tests/test_config_loader.py` |
-| Unit tests: alert_engine_client | ✅ Done | `tests/test_alert_engine_client.py` |
-| Unit tests: alerter | ✅ Done | `tests/test_alerter.py` |
-| Unit tests: pipeline | ✅ Done | `tests/test_pipeline.py` |
-
-### ❌ Not Yet Built
-
-| Component | Priority | Notes |
-|---|---|---|
-| Real RTSP camera integration (1.2) | 🔴 High | Config change only — see `FUTURE_IMPLEMENTATION_GUIDE.md` §1 |
-| Threshold tuning on real footage (1.3) | 🔴 High | Requires real camera footage to calibrate |
-| FastAPI dashboard backend (2.6) | 🟡 Medium | See `FUTURE_IMPLEMENTATION_GUIDE.md` §2 |
-| Next.js dashboard frontend (2.6) | 🟡 Medium | See `FUTURE_IMPLEMENTATION_GUIDE.md` §3 |
-| Redis Stream storage (2.4) | 🟠 Low | See `FUTURE_IMPLEMENTATION_GUIDE.md` §4.2 |
-| TimescaleDB storage (2.4) | 🟠 Low | See `FUTURE_IMPLEMENTATION_GUIDE.md` §4.3 |
-| Qdrant vector storage (2.4) | 🟠 Low | See `FUTURE_IMPLEMENTATION_GUIDE.md` §4.4 |
-| Violence classifier (2.1) | 🟠 Low | See `FUTURE_IMPLEMENTATION_GUIDE.md` §5.2 |
-| Dog attack classifier (2.2) | 🟠 Low | See `FUTURE_IMPLEMENTATION_GUIDE.md` §5.3 |
-| Road accident classifier (2.3) | 🟠 Low | See `FUTURE_IMPLEMENTATION_GUIDE.md` §5.4 |
-| Federated learning (2.5) | ⚪ Future | See `FUTURE_IMPLEMENTATION_GUIDE.md` §6 |
+| Edge | Multi-camera ingestion | RTSP / HTTP / webcam / file. A failed source shows NO INPUT and retries every 5 s; it is never replaced by another feed |
+| Edge | YOLOv8 ONNX backbone + ByteTrack | GPU → CPU → PASSTHROUGH. Box scaling and NMS fixed and tested (`tests/test_backbone_postprocess.py`) |
+| Edge | `unauth_access` classifier | Schedule + sliding window. Confidence = window ratio × detection score; real dwell time |
+| Edge | `road_accident` classifier | `crash_type_model.onnx`, 32-frame clips — **labels unverified, see B1** |
+| Edge | Deduplicator | Per-event-type confidence and cooldown; saves the annotated snapshot into `outputs/clips/YYYY-MM-DD/` |
+| Edge | Alerter + Alert Engine client | JSONL / JSON / engine. One sender thread, `X-API-Key`, failed sends spooled to `outputs/alerts/unsent.jsonl` and resent |
+| Edge | Preview, clips, storage cleanup | Clip written after `clip_post_s`; redraws only on change |
+| Engine | 5-layer pipeline | Threshold gate → enrichment → Redis dedup (atomic SET NX) → exact rules → semantic (Qdrant) → tiering |
+| Engine | Site-local time | Hour/day rules use the machine's time zone (or `SITE_UTC_OFFSET_MINUTES`) |
+| Engine | API key | `POST /events`, `POST /feedback`, `PUT /config/reload` require `X-API-Key` when `API_KEY` is set |
+| Engine | Feedback loop | Dismiss → hour-scoped rule + `alert_log` marked + outbox → Qdrant, using the description stored at alert time. Repeat dismiss is ignored |
+| Engine | Docker image | CPU-only torch, model baked in, offline at runtime |
+| Tools | MediaMTX RTSP simulator | `tools/mediamtx/` works (runOnInit + ffmpeg image) |
 
 ---
 
-## New Issues
-1. ~~**Reduce clip storage footprint:** Currently saving ~25 frames per clip (5s at 5fps) as individual JPEGs. Need to switch default `clip_format` to `mp4` in config.~~ **✅ RESOLVED** — `clip_format: mp4` is now the default in `thresholds.yaml`, producing ~90% smaller clips.
+## A. Bugs found in testing — fix first
 
-## Part 1 — Finishing the unauth_access pipeline (current owner)
+### A1. Duplicate config rows make thresholds unpredictable — 🔴 High
+- **What:** The live DB has 10 overlapping `time_multiplier_config` rows (seed has 5; ids 6–10 are extra, e.g. hour 2 ×0.70 *and* ×0.85) and duplicated `tier_config` rows (ids 18–29 repeat 1–17). `config/thresholds.py` loads time multipliers with no `ORDER BY`, and `get_time_multiplier()` returns the first match, so the multiplier depends on Postgres row order.
+- **Where:** `ZAIgaurd-alert-engine/config/thresholds.py` (`_reload`, `get_time_multiplier`); `db/init/02_seed_data.sql` (the `tier_config` inserts have no unique key or `ON CONFLICT`).
+- **Done when:** loading is deterministic (`ORDER BY id`); the extra rows are removed after checking where they came from; `tier_config` has a unique `(pipeline, min_confidence)` constraint; a test shows overlapping windows resolve the same way every time.
 
-### ~~1.1 Verify end-to-end on the real project folder~~ — ⚠️ NEEDS VERIFICATION
+### A2. Resent (spooled) alerts suppress fresh live alerts — 🔴 High
+- **What:** After the engine comes back, the edge replays spooled alerts. The engine's Redis dedup works on *arrival* time, so an old replayed alert opens a new incident and the real live alert that follows is dropped as a duplicate (seen in testing: a live alert at 21:16:31 was dropped behind a replay from 21:15:23).
+- **Where:** `Zaiguard-Prototype/postproc/alert_engine_client.py` (`_deliver`, `_flush_spool`); `ZAIgaurd-alert-engine/layers/dedup.py`.
+- **Done when:** a replayed event older than the dedup TTL can't block newer live events (e.g. the engine skips Layer 3 for events whose `timestamp` is older than the TTL but still writes them to `alert_log`); a test covers the "engine down → spool → restart → live alert" sequence.
 
-**What:** Confirm `cameras=1` (not `0`) at startup and that `backbone.py`
-matches the latest version (no `CUDAExecutionProvider selected` log line
-before the try/except guard).
+### A3. `--config` outside the repo loses the API key — 🟡 Medium
+- **What:** `.env` is only searched in the config dir and its parent, so a config dir elsewhere gets an empty `ALERT_ENGINE_API_KEY`, and every send gets 401 and is spooled.
+- **Where:** `Zaiguard-Prototype/core/config_loader.py` (`_load_env_file`).
+- **Done when:** the project-root `.env` (next to `main.py`) is also loaded, and startup logs a warning when the engine is enabled but no API key is set.
 
-**Why it matters:** File-sync issues between chat sessions and local disk
-caused two separate regressions already — an old `backbone.py` silently
-reappeared, and `cameras.yaml` reverted to empty. Both are config/file
-problems, not code bugs, but they block every other step.
+### A4. Engine tests leave rows in the live DB — 🟠 Low
+- **What:** After the suite, processed `outbox` rows remain whose `alert_id`s aren't in `alert_log`.
+- **Where:** `ZAIgaurd-alert-engine/tests/test_feedback.py` cleanup helpers (they delete by `payload->>'camera_id'`; some tests' rows don't match).
+- **Done when:** a full test run leaves `outbox`, `alert_log` and `suppression_rules` as it found them.
 
-**How:**
-```powershell
-# Confirm the file is current — should print nothing
-Select-String -Path inference\backbone.py -Pattern "CUDAExecutionProvider selected"
+### A5. Frames dropped under load with both classifiers — 🟡 Medium
+- **What:** About 30 s into a run with `unauth_access` + `road_accident`, the log repeats `sampled_frames full — dropped`. Crash inference takes ~240 ms on CPU (up to 4 s under load) and blocks the single classifier thread.
+- **Where:** `inference/classifier_runner.py`, `classifiers/road_accident.py`.
+- **Done when:** crash inference runs off the classifier thread (its own worker, or a larger stride when queues are full), and a 4-camera run shows no sustained drops.
 
-# Confirm cameras loaded
-uv run main.py --log DEBUG
-# Look for: Config loaded | cameras=1 schedules=1
-```
+### A6. Machine environment: broken `CURL_CA_BUNDLE` — 🟡 Medium (setup, not code)
+- **What:** This Windows machine has `CURL_CA_BUNDLE` pointing to a missing PostgreSQL cert file. It breaks HTTPS in Python `requests`, so the sentence model can't load and semantic suppression (Layer 4B) is silently off. Tests and live runs only work with `env -u CURL_CA_BUNDLE`.
+- **Where:** Windows system environment variables.
+- **Done when:** the variable is removed or fixed, and the README setup section mentions the symptom.
 
----
-
-### 1.2 Move from webcam to real camera — ❌ NOT STARTED
-
-**What:** Replace `source: device:0` in `config/cameras.yaml` with a real
-RTSP URL once a physical camera is available.
-
-**Why it matters:** `device:0` was only ever a development convenience.
-RTSP has different failure modes (network drops, auth failures, codec
-mismatches) that the fallback chain in `source_resolver.py` already
-handles, but you should test against the real stream before demo day —
-RTSP timing and resolution often differ from what you tested with locally.
-
-**How:** See `FUTURE_IMPLEMENTATION_GUIDE.md` §1 for full details including
-remote camera setup (Tailscale, SSH tunnels, port forwarding).
-
-```yaml
-cameras:
-  - camera_id: cam_01
-    label: Front entrance
-    source: rtsp://admin:yourpassword@192.168.1.100:554/stream1
-    enabled: true
-    fps_cap: 25
-    width: 1920      # match the camera's actual resolution
-    height: 1080
-```
-Run with `--log DEBUG` and watch for `[cam_01] Resolving source: rtsp://...`
-followed by `Source opened`. If it fails, the log will show exactly which
-fallback tier kicked in and why.
+### A7. `GET /config` is readable without a key — ⚪ Decide
+- **What:** All thresholds and suppression settings are visible to anyone on the network. Possibly intended for the dashboard.
+- **Done when:** decided; if not intended, add `require_api_key` to `GET /config`.
 
 ---
 
-### 1.3 Tune thresholds against real footage — ❌ NOT STARTED
+## B. Gaps inside built features
 
-**What:** Adjust `unauth_min_frames`, `unauth_score`, `unauth_cooldown_s`,
-`unauth_global_cooldown_s`, `unauth_min_confidence` in `config/thresholds.yaml`
-based on observed false-positive / false-negative rates.
+### B1. Crash model is not validated — 🔴 High
+- **What:** Class names are unknown (placeholders `crash_type_1…4` in `thresholds.yaml`), and "index 0 = no crash" is unproven. Results on real footage (Mixkit clips, 5 fps, 32-frame windows):
 
-**Why it matters:** Current defaults (`window=7, score=0.60`) were chosen
-to fire reliably during testing, not calibrated against a real scenario.
-A window of 7 frames at 5fps = 1.4 seconds — fine for someone walking into
-frame, too slow if you need near-instant detection, too fast if your
-camera has flickering lights causing spurious detections.
+  | Clip | Content | Mean / max crash prob | Fires? |
+  |---|---|---|---|
+  | 47109 | tunnel crash, aftermath | 0.33 / 0.47 | No |
+  | 48748 | burnt wreck, ground level | 0.14 / 0.18 | No |
+  | 49147 | overturned truck, aftermath | 0.67 / 0.68 | Yes |
+  | 49233 | aerial highway crash, aftermath | 0.64 / 0.69 | Yes |
+  | 49234 | aerial wrecked car | 0.75 / 0.77 | Yes |
+  | 1599 | normal street traffic | 0.20 / 0.24 | No |
+  | 2034 | **normal aerial traffic (drone)** | 0.65 / 0.77 | **Yes — false alarm** |
+  | 4251 | normal busy avenue | 0.41 / 0.42 | No |
+  | 4401 | crowd at a junction | 0.02 / 0.03 | No |
 
-**How to calibrate:**
-1. Run the pipeline pointed at real footage for an extended period (e.g. an hour) with no actual intrusions.
-2. Count false alerts in `outputs/alerts/alert_log.jsonl`.
-3. If too many false positives: raise `unauth_score` (e.g. 0.60 → 0.75) or raise `unauth_min_frames` (e.g. 7 → 10).
-4. If real intrusions are missed: lower `unauth_score` or `unauth_min_frames`, or lower `backbone_conf` so weaker detections still count.
-5. Repeat. There is no universal correct value — it depends on camera placement, lighting, and how much latency is acceptable.
+  What separates high from low scores is mostly **aerial viewpoint** (class 4), not crashes. None of the crash clips shows the impact itself.
+- **Where:** `config/thresholds.yaml` (`accident_class_labels`, `accident_negative_class`, `accident_score`); `classifiers/road_accident.py`.
+- **Done when:** real class names and training preprocessing are confirmed from whoever trained the model; tested on clips that show the impact, from the camera angle we'll actually use; the threshold is set from those results; the 2034-style aerial false alarm is understood.
 
----
+### B2. Clips only exist when the preview window runs — 🟡 Medium
+- **What:** Headless mode (`--no-preview`) saves snapshots but no clips. `clip_path` never reaches the JSONL or the engine, because the clip is written after the alert is sent.
+- **Where:** `postproc/preview.py` (clip buffer lives here), `postproc/deduplicator.py`, `postproc/alerter.py`.
+- **Done when:** clip buffering and saving live in a thread that runs headless too, and `clip_path` (or a follow-up update) reaches the engine.
 
-### 1.4 Add missing unit tests — ✅ RESOLVED
+### B3. Schedules ignore day of week — 🟡 Medium
+- **What:** `schedules.yaml` only has hour windows, so weekends can't be treated differently.
+- **Where:** `core/config_loader.py` (`TimeWindow`, `CameraSchedule`), `classifiers/unauth_access.py`.
+- **Done when:** windows accept an optional `days: [mon, …]`, and the tests cover a weekday vs. weekend case.
 
-**What:** Unit tests for `deduplicator.py` (`tests/test_deduplicator.py`) and `backbone.py` (`tests/test_backbone.py`) have been fully written and verified.
+### B4. Suppression rules can't cross midnight — 🟠 Low
+- **What:** Rules require `hour_start <= hour_end`, so 22:00–06:00 is impossible.
+- **Where:** `ZAIgaurd-alert-engine/models/schemas.py` (`SuppressionRule` validator), `layers/suppression/exact_rules.py` (SQL).
+- **Done when:** wrap-around windows are accepted and matched, with a test.
 
-**Why it matters:** Ensures the deduplicator's two-gate filtering and the backbone's ONNX-to-PASSTHROUGH CPU/GPU fallback branching work exactly as expected and cannot be broken by subsequent config updates.
+### B5. Fixed UTC offset, no daylight saving — ⚪ Only if deployed outside India
+- **What:** `SITE_UTC_OFFSET_MINUTES` is a fixed offset (marked `shortcut:` in code).
+- **Where:** `ZAIgaurd-alert-engine/config/settings.py` (`to_site_time`).
+- **Done when:** it uses `zoneinfo.ZoneInfo` with the `tzdata` package added to requirements.
 
----
+### B6. Real camera + threshold tuning — 🔴 High (before demo)
+- **What:** Nothing has run against a physical IP camera; `unauth_*` and `accident_*` thresholds are untuned defaults.
+- **Where:** `config/cameras.yaml`, `config/thresholds.yaml`. `tools/stream_test.py` checks a stream first.
+- **Done when:** a real RTSP camera runs for an hour; false alarms are counted from `outputs/alerts/alert_log.jsonl`; thresholds are adjusted (raise `unauth_score` / `unauth_min_frames` if noisy, lower if intrusions are missed).
 
-### ~~1.5 Move hardcoded preview/clip constants into config~~ — ✅ COMPLETED
+### B7. Missing tests — 🟠 Low
+- **What:** No tests for the Alerter (JSONL/JSON sinks) or for the whole edge pipeline wiring.
+- **Where:** new `tests/test_alerter.py`, `tests/test_pipeline.py`.
+- **Done when:** the alerter test checks one alert produces the JSONL line, JSON file and engine send; the pipeline test runs a fake camera → alert end to end with a mocked model.
 
-`_CLIP_FPS`, `_CLIP_PRE_S`, `_CLIP_POST_S` are now config-driven fields
-in `ThresholdConfig` (`core/config_loader.py`) and exposed in
-`config/thresholds.yaml`. The `PreviewRenderer` reads them from
-`config.thresholds` in `__init__`. Additionally, `clip_format`, 
-`clip_jpeg_quality`, and `snapshot_jpeg_quality` were added.
-
----
-
-## Part 2 — Other pipelines (different owners, per the architecture diagram)
-
-These are out of scope for the unauth_access pipeline but documented here
-so the full picture is visible. Each follows the exact same pattern —
-see `PIPELINE_CONTRACT.md` Section 8–11 for the step-by-step recipe.
-
-**For detailed implementation instructions, see `FUTURE_IMPLEMENTATION_GUIDE.md`.**
-
-### 2.1 `classifiers/violence.py` — ❌ NOT STARTED
-Stub metadata (`ViolenceMeta`) already exists in `core/packets.py`.
-Needs: motion energy computation (optical flow or pose-based), an
-interaction graph between nearby tracks, and the same threshold-engine
-pattern as `unauth_access.py`.
-
-### 2.2 `classifiers/dog_attack.py` — ❌ NOT STARTED
-Stub metadata (`DogAttackMeta`) already exists. Needs: pose estimation or
-proximity-based heuristic between `dog` and `person` class detections,
-likely requiring the backbone to also output a pose-keypoints head or a
-secondary pose model.
-
-### 2.3 `classifiers/road_accident.py` — ❌ NOT STARTED
-Stub metadata (`RoadAccidentMeta`) already exists. Needs: trajectory
-history per vehicle track, a conflict-prediction heuristic (e.g. closing
-velocity + intersecting paths), and an "impact zone" bounding box
-computation.
-
-### 2.4 `storage/timescaledb.py`, `storage/qdrant.py`, `storage/redis_stream.py` — ❌ NOT STARTED
-All three are empty `__init__.py` stubs. The `ConfirmedAlert` schema
-(`core/packets.py`) is already updated to `v1.3.0` and designed to map directly onto these. Qdrant will use the new 6-d spatial and 4-d temporal embeddings for advanced search.
-
-### 2.5 `federated/` — ❌ NOT STARTED
-No code exists. Will need a `fl_client.py` (per-camera-node local
-training of classifier heads only, per the architecture diagram) and
-`fl_server.py` (FedAvg aggregation). Backbone stays frozen — only
-classifier heads are federated.
-
-### 2.6 `dashboard/` — ❌ NOT STARTED
-No code exists. Will need a FastAPI app (`fastapi`/`uvicorn` are already
-in `pyproject.toml`) serving live feeds, alert history, and heatmaps, per
-the architecture diagram's "Dashboard" box. Should read from
-`outputs/alerts/alert_log.jsonl` initially (which already contains full metadata like `severity` and `frame_shape` as of schema v1.3.0), then from TimescaleDB once
-Part 2.4 is done.
+### B8. Docs point to a missing `docs/PIPELINE_CONTRACT.md` — 🟠 Low
+- **What:** `README.md` (lines 11, 256, 267, 288) and `FUTURE_IMPLEMENTATION_GUIDE.md` (lines 5, 724) send classifier authors to a contract doc that doesn't exist.
+- **Done when:** the contract is written (packet schemas, `AlertCandidate` fields, threshold-engine pattern, registration via `.get(...)`, PR checklist) — best done alongside C1 — or the references are removed.
 
 ---
 
-## Priority order if time is limited before a demo
+## C. Not built yet
 
-1. **1.1 and 1.2** — these block everything; without them nothing runs against a real camera.
-2. **1.3** — calibration is what makes the demo look credible instead of randomly firing or missing events.
-3. **Dashboard (Phase 1)** — gives you a visual web UI to show during a demo, reads existing JSONL files.
-4. **1.4** — cheap insurance against last-minute config changes breaking silently.
-5. Everything else (storage backends, new classifiers, federated learning) can wait — they don't affect whether the current pipeline works, only how complete the overall system is.
+### C1. Dog attack classifier — 🟡 Medium
+- **What exists:**
+  - The engine side is ready: the `dog_attack` pipeline enum, threshold 0.68, tiers HIGH ≥ 0.80 / MEDIUM ≥ 0.68, similarity 0.85, and tests.
+  - On the edge, YOLO detects `dog` (COCO 16) and ByteTrack tracks it.
+  - `BaseClassifier.iou()` exists but nothing calls it.
+- **What's missing:**
+  1. `classifiers/dog_attack.py`. It needs to:
+     - keep a per-track position history (centroid + time) to get speed;
+     - for each dog–person pair, compute overlap (IoU) and centre distance ÷ person box height (so it works at any camera distance), plus whether the dog is moving *toward* the person;
+     - turn those into a score per frame, then use the same 5-of-7 sliding window and cooldowns as `unauth_access`;
+     - emit `event_type="dog_attack"` with `extra={"dog_id", "human_id", "proximity", "dog_speed"}`.
+  2. Registration in `core/pipeline.py` using `.get(...)`. The snippet in `FUTURE_IMPLEMENTATION_GUIDE.md` §5.5 uses `cfg.extensions["classifiers"]["dog_attack"]`, which now raises KeyError — fix the guide too.
+  3. `dog_*` settings in `thresholds.yaml`, a per-type entry in `Deduplicator._PREFIX`, and tests.
+- **Known limit:** proximity can't tell play from attack — expect false alarms until a pose or behaviour model is added.
+
+### C2. Speed and motion fields are always 0 — 🟡 Medium (needed by C1)
+- **What:** `SceneFeatures.mean_speed_px_per_s` and `frame_motion_score` are never set, but are sent to the engine and the JSONL as `0.0`. `FrameSampler` already computes the motion score, then discards it.
+- **Where:** `inference/backbone.py` (`_build_scene`), `ingestion/frame_sampler.py`, `core/packets.py` (`FramePacket`).
+- **Done when:** both fields carry real values (or are removed), with a test.
+
+### C3. Violence classifier — 🟠 Low
+- **What:** Nothing exists (no `ViolenceMeta` stub either, despite older notes). Needs motion energy (optical flow or pose), interaction between nearby person tracks, and the standard threshold pattern. The engine already accepts `violence`.
+- **Where:** new `classifiers/violence.py`.
+
+### C4. Web dashboard — 🟡 Medium
+- **What:** No code (`Zaiguard-Prototype/dashboard/` is an empty package). Planned: FastAPI backend (`/api/alerts`, `/api/alerts/{id}`, `/api/cameras`, `/api/clips/{file}`, `WS /ws/alerts`) and a Next.js frontend (overview, alert list/detail, camera matrix, clip player, Dismiss/Confirm buttons calling the engine's `POST /feedback` with the API key).
+- **Where:** `FUTURE_IMPLEMENTATION_GUIDE.md` §2–3; diagrams 5 and 7 in `ARCHITECTURE_DIAGRAMS.md`.
+- **Done when:** an operator can see live alerts, play the clip, and dismiss/confirm from the browser.
+
+### C5. Live alert feed (engine → dashboard) — 🟡 Medium (needed by C4)
+- **What:** Layer 5 only writes to `alert_log`; nothing publishes alerts, so a dashboard would have to poll.
+- **Where:** `ZAIgaurd-alert-engine/pipeline.py` (after `_write_alert_log`).
+- **Done when:** each emitted alert is `XADD`ed to a Redis stream (e.g. `alerts`) that the dashboard backend reads for `/ws/alerts`.
+
+### C6. Automatic rule promotion — 🟠 Low
+- **What:** Turn a pattern dismissed 5+ times into a permanent rule automatically. The DB allows `source='auto_promoted'`, but no job writes it (the empty `scripts/auto_promote.py` was deleted).
+- **Where:** new background task in `main.py` (like the outbox worker) or a script; reads `alert_log` where `operator_action='dismissed'`, groups by camera + pipeline + hour.
+- **Done when:** 5 dismissals of the same camera/pipeline/hour create one permanent `auto_promoted` rule, with a test.
+
+### C7. `confirmed_alerts` vector collection — 🟠 Low
+- **What:** Only the setting exists. Planned: store embeddings of operator-*confirmed* alerts, and before semantic suppression check whether the alert looks more like a confirmed real incident than a dismissed one; if so, don't suppress.
+- **Where:** `layers/suppression/semantic.py` (`ensure_qdrant_collections`, `run_semantic_suppression_check`), `feedback/handler.py` (`_handle_confirm` → outbox row).
+- **Done when:** confirm writes a vector via the outbox, and an alert closer to a confirmed one than a dismissed one is not suppressed (test).
+
+### C8. Federated learning — ⚪ In progress
+- **What:** `FL-Project/` has a work-in-progress Flower demo (`client_app.py`, `server_app.py`, `run_demo.py`) training a false-alarm filter head across simulated sites. It is uncommitted and has not been reviewed or connected to the live pipeline. `Zaiguard-Prototype/federated/` is still an empty package.
+- **Done when:** decided whether the FL head plugs into the edge (filtering alerts before sending) or stays a standalone demo, and it is reviewed and committed.
+
+### C9. Edge storage adapters — ⚪ Probably drop
+- **What:** `storage/timescaledb.py`, `storage/qdrant.py`, `storage/redis_stream.py` were planned for the edge, but the Alert Engine now does all central storage. `Zaiguard-Prototype/storage/` is an empty package.
+- **Done when:** confirmed unneeded and the empty `storage/` package is deleted (or a concrete need is written down).
+
+### C10. Remote cameras over Tailscale / WireGuard — ⚪ Future
+- **What:** Shown in diagram 1 only; no config or code.
+- **Where:** `FUTURE_IMPLEMENTATION_GUIDE.md` §1.
+
+---
+
+## Suggested order
+
+1. **A1, A2** — the engine can currently pick the wrong threshold and drop real alerts after an outage.
+2. **A6** — fix the machine env var so semantic suppression actually runs here.
+3. **B1, B6** — validate the crash model and tune on a real camera; this decides whether the demo is credible.
+4. **A3, A5** — config and load robustness.
+5. **C2 → C1** — speed/motion fields, then the dog attack classifier.
+6. **C5 → C4** — live feed, then the dashboard.
+7. **B2, B3, B7, C6, C7** — completeness.
+8. **C3, C8, C9, C10, B4, B5, A4, A7** — as time allows or as decided.

@@ -38,7 +38,9 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import structlog
-from fastapi import Depends, FastAPI, HTTPException
+import secrets
+
+from fastapi import Depends, FastAPI, Header, HTTPException
 from qdrant_client import AsyncQdrantClient
 from redis.asyncio import Redis
 from sqlalchemy import text
@@ -53,9 +55,10 @@ from config.database import (
     health_check,
 )
 from config.logging import setup_logging
+from config.settings import settings
 from config.thresholds import config_loader
 from feedback.handler import process_feedback, process_outbox_batch
-from layers.suppression.semantic import ensure_qdrant_collections
+from layers.suppression.semantic import embedder, ensure_qdrant_collections
 from models.schemas import OperatorFeedback, RawDetectionEvent
 from pipeline import process_event
 
@@ -103,9 +106,25 @@ async def lifespan(app: FastAPI):
     await config_loader.ensure_fresh()
     logger.info("Threshold config loaded.")
 
+    # Migration for databases created before alert_log.description existed
+    # (db/init scripts only run on an empty volume).
+    async with async_session_factory() as session:
+        await session.execute(text("ALTER TABLE alert_log ADD COLUMN IF NOT EXISTS description TEXT"))
+        await session.commit()
+
     qdrant = get_qdrant_client()
     await ensure_qdrant_collections(qdrant)
     logger.info("Qdrant collections verified.")
+
+    # Load the sentence model now, not inside the first /events request.
+    # Failure is not fatal: Layer 4B fails open (never hides alerts) and retries on use.
+    try:
+        await asyncio.to_thread(embedder.ensure_loaded)
+    except Exception as e:
+        logger.error("embedding_model.load_failed — semantic suppression disabled until it loads: %s", e)
+
+    if not settings.api_key:
+        logger.warning("API_KEY is empty — /events, /feedback and /config/reload accept anyone")
 
     # Start outbox worker as a background asyncio task
     outbox_task = asyncio.create_task(_outbox_worker_loop())
@@ -140,6 +159,12 @@ app.add_middleware(StructuredLoggingMiddleware)
 # Dependency providers
 # ─────────────────────────────────────────────────────────────
 
+def require_api_key(x_api_key: str = Header(default="")) -> None:
+    """Rejects writes without the shared X-API-Key (no-op when API_KEY is unset)."""
+    if settings.api_key and not secrets.compare_digest(x_api_key, settings.api_key):
+        raise HTTPException(status_code=401, detail="invalid or missing X-API-Key")
+
+
 def get_redis() -> Redis:
     return get_redis_client()
 
@@ -152,7 +177,7 @@ def get_qdrant() -> AsyncQdrantClient:
 # POST /events
 # ─────────────────────────────────────────────────────────────
 
-@app.post("/events", response_model=dict)
+@app.post("/events", response_model=dict, dependencies=[Depends(require_api_key)])
 async def receive_event(
     event: RawDetectionEvent,
     session: AsyncSession = Depends(get_db_session),
@@ -175,7 +200,7 @@ async def receive_event(
 # POST /feedback
 # ─────────────────────────────────────────────────────────────
 
-@app.post("/feedback")
+@app.post("/feedback", dependencies=[Depends(require_api_key)])
 async def receive_feedback(
     feedback: OperatorFeedback,
     session: AsyncSession = Depends(get_db_session),
@@ -201,7 +226,8 @@ async def receive_feedback(
         text("""
             SELECT alert_id, pipeline, camera_id, zone_id, zone_label,
                    raw_confidence, effective_conf, timestamp,
-                   evidence_frame_ref, involved_ids, suppression_score, tier
+                   evidence_frame_ref, involved_ids, suppression_score, tier,
+                   description
             FROM alert_log
             WHERE alert_id = :alert_id
         """),
@@ -239,6 +265,7 @@ async def receive_feedback(
         alert=alert,
         session=session,
         redis_client=redis_client,
+        description=row[12],
     )
     return result
 
@@ -291,7 +318,7 @@ async def get_config():
 # PUT /config/reload
 # ─────────────────────────────────────────────────────────────
 
-@app.put("/config/reload")
+@app.put("/config/reload", dependencies=[Depends(require_api_key)])
 async def reload_config():
     """Forces an immediate config reload from Postgres."""
     await config_loader.force_reload()

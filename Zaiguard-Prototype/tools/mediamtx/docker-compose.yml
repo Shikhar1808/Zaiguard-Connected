@@ -6,7 +6,7 @@
 # Usage:
 #   1. Put test videos in Zaiguard-Prototype/recordings/
 #      (e.g., entrance.mp4, server_room.mp4, parking.mp4)
-#   2. docker compose -f tools/docker-compose.streams.yaml up -d
+#   2. docker compose -f tools/mediamtx/docker-compose.yml up -d
 #   3. Streams become available at:
 #        rtsp://localhost:8554/cam_01
 #        rtsp://localhost:8554/cam_02
@@ -29,7 +29,7 @@
 
 services:
   mediamtx:
-    image: bluenviron/mediamtx:latest
+    image: bluenviron/mediamtx:latest-ffmpeg   # plain image has no ffmpeg for the file loops
     container_name: zaiguard-mediamtx
     restart: unless-stopped
     ports:

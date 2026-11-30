@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS alert_log (
     involved_ids        INT[],
     suppression_score   FLOAT,
     operator_action     TEXT,           -- "confirmed" | "dismissed" | NULL (pending)
+    description         TEXT,           -- text embedded by Layer 4B; reused on dismiss
     action_at           TIMESTAMPTZ,
     PRIMARY KEY (alert_id, timestamp)
 );

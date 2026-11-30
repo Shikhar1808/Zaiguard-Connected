@@ -1,5 +1,3 @@
-version: "3.9"
-
 # ZaiGuard Alert Engine — Local Development Services
 # Run with: docker compose up -d
 # Stop with: docker compose down

@@ -4,134 +4,178 @@ postproc/alert_engine_client.py
 HTTP client that sends ConfirmedAlerts to the ZaiGuard Alert Engine.
 
 Maps the Prototype's ConfirmedAlert schema to the Alert Engine's
-RawDetectionEvent schema and POSTs to /events. Fire-and-forget:
-failures are logged but never crash the pipeline.
+RawDetectionEvent schema and POSTs to /events.
+
+Delivery
+--------
+One background sender thread drains an in-memory queue, so the Alerter
+never blocks on network I/O. If the engine is unreachable, times out,
+returns 5xx or rejects the API key, the payload is appended to a spool
+file (outputs/alerts/unsent.jsonl) and resent after the next successful
+send — alerts are not lost while the engine restarts. Other 4xx answers
+mean the payload itself is bad, so retrying can't help; those are logged
+and dropped.
 
 The Alert Engine generates its own 384-d sentence embeddings for
-semantic suppression — we only need to send metadata fields, not
-the Prototype's raw embedding vectors.
+semantic suppression — we only send metadata fields.
 """
 
 from __future__ import annotations
 
+import json
+import queue
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 
 import requests
 
 from core.logger import log
 from core.packets import ConfirmedAlert
 
+_PIPELINE_NAME = {"road_accident": "accident"}
+
 
 class AlertEngineClient:
-    """
-    Sends ConfirmedAlerts to the ZaiGuard Alert Engine's POST /events endpoint.
-
-    All sends happen in a background thread so the Alerter's dispatch loop
-    is never blocked by network I/O. Failed sends are logged and dropped —
-    the pipeline keeps running regardless.
-    """
-
-    def __init__(self, base_url: str = "http://localhost:8000", timeout: int = 5) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://localhost:8000",
+        timeout: int = 5,
+        api_key: str = "",
+        spool_path: str | Path | None = None,
+    ) -> None:
         self._url = f"{base_url.rstrip('/')}/events"
         self._timeout = timeout
-        log.info("AlertEngineClient initialized | url={} timeout={}s", self._url, timeout)
+        self._headers = {"X-API-Key": api_key} if api_key else {}
+        self._spool = Path(spool_path) if spool_path else None
+        self._q: queue.Queue = queue.Queue(maxsize=1000)
+        self._worker: threading.Thread | None = None
+        log.info("AlertEngineClient initialized | url={} timeout={}s auth={} spool={}",
+                 self._url, timeout, bool(api_key), self._spool)
 
     def _map_to_raw_event(self, alert: ConfirmedAlert) -> dict:
         """
         Maps a ConfirmedAlert to the Alert Engine's RawDetectionEvent JSON.
 
-        Only sends metadata fields that the Alert Engine actually uses:
-        - build_alert_description() uses: pipeline, camera_id, zone_id,
-          zone_label, timestamp, pipeline_features
-        - Layer 1 threshold gate uses: raw_confidence
-        - Layer 5 tiering uses: effective confidence
-
-        The Alert Engine generates its own 384-d sentence embeddings from
-        the text description — the Prototype's 128-d/6-d/4-d embeddings
-        are NOT needed.
+        pipeline_features feed the engine's semantic-suppression description,
+        so only fields that stay stable across repeats of the same situation
+        go in. Per-event values (wall-clock seconds, bbox, pixel area) would
+        make every description unique and nothing would ever match.
         """
-        # Convert unix timestamp to ISO 8601 UTC datetime
         ts = datetime.fromtimestamp(alert.timestamp, tz=timezone.utc).isoformat()
 
-        # Build pipeline_features with only the metadata the Alert Engine
-        # needs for description building and dashboard display
         pipeline_features = {
             "severity": alert.meta.severity,
-            "detection_score": alert.meta.detection_score,
-            "wall_time": alert.meta.wall_time,
             "schedule_summary": alert.meta.schedule_summary,
             "person_count": alert.meta.scene.person_count,
             "track_count": alert.meta.scene.track_count,
-            "bbox_norm": alert.meta.bbox_norm,
-            "area_px": alert.meta.area_px,
-            "track_duration_s": alert.meta.track_duration_s,
             "frame_shape": [alert.meta.frame_height, alert.meta.frame_width],
         }
+        if alert.extra.get("crash_type"):
+            pipeline_features["crash_type"] = alert.extra["crash_type"]
 
         return {
-            "pipeline": alert.event_type,
+            # Alert Engine's Pipeline enum calls it "accident"
+            "pipeline": _PIPELINE_NAME.get(alert.event_type, alert.event_type),
             "raw_confidence": alert.confidence,
             "camera_id": alert.camera_id,
             "zone_id": alert.zone_id or alert.camera_id,
             "zone_label": alert.meta.camera_label,
             "timestamp": ts,
             "frame_ref": alert.snapshot_path,
-            "involved_ids": [alert.track_id],
+            "involved_ids": alert.extra.get("involved_ids", [alert.track_id] if alert.track_id >= 0 else []),
             "pipeline_features": pipeline_features,
         }
 
-    def _send_sync(self, alert: ConfirmedAlert) -> None:
-        """Blocking send — runs in a background thread."""
+    # ── delivery ──────────────────────────────────────────────────────────────
+
+    def _post(self, payload: dict) -> str:
+        """POST one payload. Returns "ok", "retry" (spool it) or "drop"."""
         try:
-            payload = self._map_to_raw_event(alert)
-            resp = requests.post(
-                self._url,
-                json=payload,
-                timeout=self._timeout,
-            )
-
-            if resp.status_code == 200:
-                data = resp.json()
-                if data.get("alert"):
-                    log.info(
-                        "Alert Engine accepted | id={} tier={}",
-                        data["alert"].get("alert_id", "?")[:8],
-                        data["alert"].get("tier", "?"),
-                    )
-                else:
-                    log.debug(
-                        "Alert Engine filtered (event dropped by pipeline) | cam={} type={}",
-                        alert.camera_id, alert.event_type,
-                    )
-            else:
-                log.warning(
-                    "Alert Engine returned HTTP {} | cam={} type={}",
-                    resp.status_code, alert.camera_id, alert.event_type,
-                )
-
+            resp = requests.post(self._url, json=payload, headers=self._headers, timeout=self._timeout)
         except requests.ConnectionError:
-            log.warning(
-                "Alert Engine unreachable at {} — local files still saved",
-                self._url,
-            )
+            log.warning("Alert Engine unreachable at {} — spooled", self._url)
+            return "retry"
         except requests.Timeout:
-            log.warning(
-                "Alert Engine timeout ({}s) — local files still saved",
-                self._timeout,
-            )
+            log.warning("Alert Engine timeout ({}s) — spooled", self._timeout)
+            return "retry"
         except Exception as exc:
-            log.warning("Alert Engine send failed: {} — local files still saved", exc)
+            log.warning("Alert Engine send failed: {} — spooled", exc)
+            return "retry"
+
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("alert"):
+                log.info("Alert Engine accepted | id={} tier={}",
+                         data["alert"].get("alert_id", "?")[:8], data["alert"].get("tier", "?"))
+            else:
+                log.debug("Alert Engine filtered | cam={} type={}",
+                          payload["camera_id"], payload["pipeline"])
+            return "ok"
+        if resp.status_code == 401 or resp.status_code >= 500:
+            log.warning("Alert Engine HTTP {} | cam={} — spooled (check API key if 401)",
+                        resp.status_code, payload["camera_id"])
+            return "retry"
+        log.error("Alert Engine rejected payload HTTP {} | cam={} body={}",
+                  resp.status_code, payload["camera_id"], resp.text[:200])
+        return "drop"
+
+    def _spool_append(self, payload: dict) -> None:
+        if self._spool is None:
+            return
+        try:
+            self._spool.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._spool, "a", encoding="utf-8") as f:
+                f.write(json.dumps(payload) + "\n")
+        except Exception as exc:
+            log.error("Could not spool unsent alert: {}", exc)
+
+    def _flush_spool(self) -> None:
+        """Resend spooled payloads; keep the ones that still fail."""
+        if self._spool is None or not self._spool.exists():
+            return
+        lines = [ln for ln in self._spool.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        keep = []
+        for i, line in enumerate(lines):
+            result = self._post(json.loads(line))
+            if result == "retry":
+                keep = lines[i:]       # engine went away again — stop, keep the rest in order
+                break
+        if keep:
+            self._spool.write_text("\n".join(keep) + "\n", encoding="utf-8")
+        else:
+            self._spool.unlink(missing_ok=True)
+            if lines:
+                log.info("Resent {} spooled alert(s)", len(lines))
+
+    def _deliver(self, payload: dict) -> None:
+        result = self._post(payload)
+        if result == "retry":
+            self._spool_append(payload)
+        elif result == "ok":
+            self._flush_spool()
+
+    def _send_sync(self, alert: ConfirmedAlert) -> None:
+        """Blocking send of one alert (used by the worker and tests)."""
+        self._deliver(self._map_to_raw_event(alert))
+
+    def _run(self) -> None:
+        self._flush_spool()                      # leftovers from a previous run
+        while True:
+            payload = self._q.get()
+            try:
+                self._deliver(payload)
+            except Exception as exc:             # never let the sender thread die
+                log.exception("Alert Engine sender error: {}", exc)
+                self._spool_append(payload)
 
     def send(self, alert: ConfirmedAlert) -> None:
-        """
-        Fire-and-forget: sends alert to Alert Engine in a background thread.
-        Never blocks the Alerter's dispatch loop, never crashes the pipeline.
-        """
-        t = threading.Thread(
-            target=self._send_sync,
-            args=(alert,),
-            daemon=True,
-            name="alert-engine-send",
-        )
-        t.start()
+        """Non-blocking: queue the alert for the background sender."""
+        if self._worker is None:
+            self._worker = threading.Thread(target=self._run, daemon=True, name="alert-engine-send")
+            self._worker.start()
+        payload = self._map_to_raw_event(alert)
+        try:
+            self._q.put_nowait(payload)
+        except queue.Full:
+            self._spool_append(payload)

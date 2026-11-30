@@ -9,6 +9,7 @@ Usage anywhere in the codebase:
     db_url = settings.database_url
 """
 
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -30,7 +31,7 @@ class Settings(BaseSettings):
     # PostgreSQL / TimescaleDB
     # ─────────────────────────────────────────────────────────
     postgres_host: str = "localhost"
-    postgres_port: int = 5432
+    postgres_port: int = 5433   # host port from docker-compose.yml
     postgres_user: str = "zaiguard"
     postgres_password: str = "zaiguard_dev"
     postgres_db: str = "zaiguard"
@@ -51,7 +52,7 @@ class Settings(BaseSettings):
     # Redis
     # ─────────────────────────────────────────────────────────
     redis_host: str = "localhost"
-    redis_port: int = 6379
+    redis_port: int = 6381   # host port from docker-compose.yml
     redis_db: int = 0
 
     @property
@@ -77,6 +78,14 @@ class Settings(BaseSettings):
     # ─────────────────────────────────────────────────────────
     config_cache_ttl_seconds: int = 60
 
+    # Site clock for hour/day rules. None = this machine's local time zone.
+    # shortcut: fixed UTC offset, no DST; upgrade to ZoneInfo (needs tzdata on Windows) for DST sites
+    site_utc_offset_minutes: int | None = None
+
+    # Shared secret for POST /events, POST /feedback, PUT /config/reload.
+    # Empty = auth disabled (startup logs a warning).
+    api_key: str = ""
+
     # ─────────────────────────────────────────────────────────
     # Application
     # ─────────────────────────────────────────────────────────
@@ -86,6 +95,12 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+
+def to_site_time(ts: datetime) -> datetime:
+    """Convert an aware UTC timestamp to the site's local clock."""
+    off = get_settings().site_utc_offset_minutes
+    return ts.astimezone(timezone(timedelta(minutes=off))) if off is not None else ts.astimezone()
 
 
 @lru_cache

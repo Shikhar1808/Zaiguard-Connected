@@ -3,14 +3,9 @@ ingestion/source_resolver.py
 
 Resolves a camera source string to a working cv2.VideoCapture.
 
-Fallback chain
---------------
-1. Explicit device:N
-2. RTSP (CAP_FFMPEG first, then CAP_ANY)
-3. Video file on disk
-4. HTTP/MJPEG stream
-5. Any .mp4/.avi in recordings/
-6. Device scan indices 0–7
+Supported sources: device:N, rtsp://, http(s)://, or a video file path.
+If the configured source can't be opened, returns (None, None) — never a
+different feed. The reader thread retries every few seconds.
 """
 
 from __future__ import annotations
@@ -25,7 +20,6 @@ import cv2
 from core.logger import log
 
 _OPEN_TIMEOUT_S  = 5
-_DEVICE_SCAN_RANGE = range(8)
 
 
 def _try_open(source: str | int, label: str) -> Optional[cv2.VideoCapture]:
@@ -55,14 +49,6 @@ def _is_video_file(s: str)   -> bool:
     }
 
 
-def _scan_devices() -> tuple[Optional[cv2.VideoCapture], Optional[str]]:
-    for idx in _DEVICE_SCAN_RANGE:
-        cap = _try_open(idx, f"device:{idx}")
-        if cap is not None:
-            return cap, f"device:{idx}"
-    return None, None
-
-
 def resolve_source(
     source: str,
     camera_id: str = "unknown",
@@ -77,10 +63,9 @@ def resolve_source(
         log.warning("[{}] Device {} unavailable", camera_id, source)
 
     elif _is_rtsp(source):
-        for backend, name in [(cv2.CAP_FFMPEG, "FFMPEG"), (cv2.CAP_ANY, "ANY")]:
-            cap = _try_open(source, f"RTSP/{name}")
-            if cap:
-                return cap, source
+        cap = _try_open(source, "RTSP")
+        if cap:
+            return cap, source
         log.warning("[{}] RTSP unreachable: {}", camera_id, source)
 
     elif _is_video_file(source):
@@ -98,22 +83,7 @@ def resolve_source(
     else:
         log.warning("[{}] Unrecognised source format: {}", camera_id, source)
 
-    # Fallback A — recordings folder
-    recordings = Path("recordings")
-    if recordings.is_dir():
-        candidates = sorted(recordings.glob("*.mp4")) + sorted(recordings.glob("*.avi"))
-        if candidates:
-            log.warning("[{}] Trying local recording as fallback: {}", camera_id, candidates[0])
-            cap = _try_open(str(candidates[0]), "fallback-file")
-            if cap:
-                return cap, str(candidates[0])
-
-    # Fallback B — device scan
-    log.warning("[{}] Scanning local device cameras (indices 0–7)…", camera_id)
-    cap, dev = _scan_devices()
-    if cap:
-        log.warning("[{}] Using device camera as last-resort fallback: {}", camera_id, dev)
-        return cap, dev
-
-    log.error("[{}] All source tiers exhausted — camera disabled", camera_id)
+    # No substitute feeds: a camera that can't be opened shows NO INPUT and the
+    # reader retries. Opening another file/device under this camera_id would
+    # attribute alerts to the wrong place.
     return None, None

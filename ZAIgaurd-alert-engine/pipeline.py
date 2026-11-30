@@ -60,7 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from layers.dedup import run_dedup
 from layers.enrichment import run_enrichment
 from layers.suppression.exact_rules import run_exact_rule_check
-from layers.suppression.semantic import run_semantic_suppression_check
+from layers.suppression.semantic import build_alert_description, run_semantic_suppression_check
 from layers.threshold_gate import run_threshold_gate
 from layers.tiering import build_dashboard_alert, run_tiering
 from models.schemas import DashboardAlert, RawDetectionEvent
@@ -200,7 +200,7 @@ async def process_event(
     )
 
     # ── Persist to alert_log (audit trail) ───────────────────
-    await _write_alert_log(dashboard_alert, db_session)
+    await _write_alert_log(dashboard_alert, db_session, build_alert_description(event))
 
     logger.info(
         "pipeline.alert_emitted",
@@ -223,6 +223,7 @@ async def process_event(
 async def _write_alert_log(
     alert: DashboardAlert,
     session: AsyncSession,
+    description: str | None = None,
 ) -> None:
     """
     Writes a surviving alert to the alert_log hypertable.
@@ -237,11 +238,11 @@ async def _write_alert_log(
         INSERT INTO alert_log
             (alert_id, pipeline, tier, camera_id, zone_id, zone_label,
              raw_confidence, effective_conf, timestamp, evidence_frame_ref,
-             involved_ids, suppression_score)
+             involved_ids, suppression_score, description)
         VALUES
             (:alert_id, :pipeline, :tier, :camera_id, :zone_id, :zone_label,
              :raw_confidence, :effective_conf, :timestamp, :evidence_frame_ref,
-             :involved_ids, :suppression_score)
+             :involved_ids, :suppression_score, :description)
         ON CONFLICT (alert_id, timestamp) DO NOTHING
     """)
 
@@ -260,6 +261,7 @@ async def _write_alert_log(
             "evidence_frame_ref": alert.evidence_frame_ref,
             "involved_ids":       alert.involved_ids,
             "suppression_score":  alert.suppression_score,
+            "description":        description,
         },
     )
     await session.commit()

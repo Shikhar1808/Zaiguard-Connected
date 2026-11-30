@@ -98,7 +98,7 @@ def test_mediamtx_api(host: str = "localhost", port: int = 9997) -> None:
     except Exception as exc:
         print(f"\n[FAIL] Cannot reach MediaMTX API at {host}:{port}: {exc}")
         print("  Make sure MediaMTX is running:")
-        print("  docker compose -f tools/docker-compose.streams.yaml up -d")
+        print("  docker compose -f tools/mediamtx/docker-compose.yml up -d")
 
 
 def test_phone(ip: str) -> None:

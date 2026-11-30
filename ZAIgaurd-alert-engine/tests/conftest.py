@@ -25,6 +25,13 @@ still run cleanly without it.
 """
 
 import asyncio
+import os
+
+# Must run before config.settings is imported: tests use UTC hours and no auth
+# (auth itself is covered in test_api.py). Env vars beat the .env file.
+os.environ["SITE_UTC_OFFSET_MINUTES"] = "0"
+os.environ["API_KEY"] = ""
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
@@ -46,6 +53,8 @@ async def cleanup_test_rules():
     async def _delete():
         try:
             async with db_session_scope() as session:
+                # same migration main.py runs at startup; pipeline tests skip lifespan
+                await session.execute(text("ALTER TABLE alert_log ADD COLUMN IF NOT EXISTS description TEXT"))
                 await session.execute(
                     text(
                         "DELETE FROM suppression_rules "
