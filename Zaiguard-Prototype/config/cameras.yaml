@@ -57,6 +57,14 @@ cameras:
     width: 1280
     height: 720
 
+  - camera_id: phone_02
+    label: "Dog"
+    source: "recordings/test_h264.mp4"
+    enabled: true
+    fps_cap: 15
+    width: 1280
+    height: 720
+
   # - camera_id: phone_02
   #   label: "Phone camera (iOS)"
   #   source: "rtsp://192.168.1.43:8554/live"     # RTSP Camera Server default

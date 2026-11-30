@@ -1,0 +1,61 @@
+======================================================================
+  MULTI-MODEL COMPARISON REPORT v2
+  YOLOv11 (n/s/m/L) + YOLO26m — Fine-Tuned on Merged Dog Dataset
+======================================================================
+  Confidence Threshold : 0.5  (raised from 0.25 to cut FPs)
+  IoU Threshold        : 0.5
+  Val Images           : 558
+  Total GT Dog Boxes   : 638
+  Training Strategy    : Two-Phase (backbone freeze → full fine-tune)
+  Dataset              : Detection Dogs + Oxford-IIIT Pet (~2,700 images)
+
+──────────────────────────────────────────────────────────────────────
+  CONFUSION MATRICES
+──────────────────────────────────────────────────────────────────────
+  ┌──────────────────────────────────────────────────┐
+  │  Confusion Matrix — YOLO26s_Vanilla              │
+  ├───────────────────────┬──────────┬───────────────┤
+  │                       │ Pred Dog │  Pred Bkg     │
+  ├───────────────────────┼──────────┼───────────────┤
+  │  Actual Dog           │  TP=142   │  FN=496      │
+  │  Actual Bkg           │  FP=401   │  TN= N/A     │
+  ├───────────────────────┴──────────┴───────────────┤
+  │  Precision:  26.2%    Recall:  22.3%             │
+  └──────────────────────────────────────────────────┘
+
+  ┌──────────────────────────────────────────────────┐
+  │  Confusion Matrix — YOLO26s_Trained              │
+  ├───────────────────────┬──────────┬───────────────┤
+  │                       │ Pred Dog │  Pred Bkg     │
+  ├───────────────────────┼──────────┼───────────────┤
+  │  Actual Dog           │  TP=556   │  FN=82       │
+  │  Actual Bkg           │  FP=26    │  TN= N/A     │
+  ├───────────────────────┴──────────┴───────────────┤
+  │  Precision:  95.5%    Recall:  87.1%             │
+  └──────────────────────────────────────────────────┘
+
+──────────────────────────────────────────────────────────────────────
+  METRIC COMPARISON TABLE
+──────────────────────────────────────────────────────────────────────
+  Model         Precision   Recall       F1   mAP@0.5    TP    FP    FN  TP Rate
+  ──────────────────────────────────────────────────────────────────────────────
+  YOLO26s_Vanilla     26.15%   22.26%   24.05%     7.18%   142   401   496    22.3%
+  YOLO26s_Trained     95.53%   87.15%   91.15%    81.68%   556    26    82    87.1%
+
+──────────────────────────────────────────────────────────────────────
+  ANALYSIS
+──────────────────────────────────────────────────────────────────────
+  Best Precision  : YOLO26s_Trained
+  Best Recall     : YOLO26s_Trained
+  Best F1 Score   : YOLO26s_Trained
+  Best mAP@0.5    : YOLO26s_Trained
+
+  Training Details:
+  - Phase 1: 20 epochs, freeze=10 (backbone frozen), LR=0.001
+    Trains only the detection head for rapid initial convergence.
+  - Phase 2: 50 epochs, all layers unfrozen, LR=0.0005
+    Full end-to-end fine-tune for maximum accuracy.
+  - Dataset: Detection Dogs (Roboflow) + Oxford-IIIT Pet (dog class only)
+  - Augmentation: Mosaic, MixUp, HSV jitter, horizontal flip
+  - Hardware: RTX 3050 6GB Laptop GPU via Docker (NVIDIA PyTorch 24.01)
+======================================================================

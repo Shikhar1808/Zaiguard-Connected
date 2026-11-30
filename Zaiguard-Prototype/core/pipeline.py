@@ -20,6 +20,7 @@ import threading
 import time
 
 from classifiers.road_accident import RoadAccidentClassifier
+from classifiers.dog_threat import DogThreatClassifier
 from classifiers.unauth_access import UnauthAccessClassifier
 from core.config_loader import AppConfig
 from core.logger import log
@@ -69,6 +70,9 @@ class Pipeline:
         )
         self.runner.register(
             UnauthAccessClassifier(cfg.schedules, cfg.thresholds)
+        )
+        self.runner.register(
+            DogThreatClassifier(cfg.thresholds)
         )
         acc_cfg = cfg.extensions.get("classifiers", {}).get("road_accident", {})
         if acc_cfg.get("enabled"):

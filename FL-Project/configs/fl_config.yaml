@@ -1,0 +1,26 @@
+# configs/fl_config.yaml
+# ZaiGuard Federated Learning Configuration
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+  num_rounds: 5
+  min_fit_clients: 2
+  min_available_clients: 2
+  checkpoint_dir: "checkpoints"
+  prototype_export_path: "Zaiguard-Prototype/models/fl/canine_threat_head.pt"
+
+client:
+  local_epochs: 3
+  batch_size: 16
+  lr: 0.001
+  device: "cpu"            # "cpu" or "cuda"
+  mode: "mimic"            # "mimic" | "local_dataset" | "live_buffer"
+  data_dir: null           # Path to local YOLO dataset or features.jsonl if mode == "local_dataset"
+  total_clients: 2
+
+model:
+  input_dim: 8
+  hidden_dim_1: 32
+  hidden_dim_2: 16
+  num_classes: 2

@@ -39,6 +39,7 @@ too. Clips only exist when the preview runs.
 
 from __future__ import annotations
 
+import math
 import queue
 import time
 from collections import defaultdict, deque
@@ -128,6 +129,10 @@ class PreviewRenderer:
         self._pending_clips: list[tuple[float, ConfirmedAlert]] = []
         # Last time each window was redrawn (redraw only on new frame / flash / 0.5 s tick)
         self._last_shown: dict[str, float] = {}
+        # History for dynamic preview risk scoring: (cam_id, track_id) -> {"centroids": deque, "aspect_ratios": deque}
+        self._dog_hist: dict[tuple[str, int], dict[str, deque]] = defaultdict(
+            lambda: {"centroids": deque(maxlen=10), "aspect_ratios": deque(maxlen=10)}
+        )
 
         self._windows: set[str] = set()
         self._start_time: float = time.monotonic()  # grace period for window init
@@ -225,15 +230,88 @@ class PreviewRenderer:
         restricted = self._is_restricted(cam_id)
         flashing   = time.monotonic() < self._flash_until.get(cam_id, 0)
 
-        # ── bounding boxes ────────────────────────────────────────────────────
+        # ── separate persons and dogs for overlap analysis ───────────────────
+        humans = [t for t in packet.tracks if t.class_label == "person"]
+        dogs = [t for t in packet.tracks if t.class_label == "dog"]
+        dog_count = len(dogs)
+        person_count = len(humans)
+
+        # ── bounding boxes (only person and dog) ──────────────────────────────
         for track in packet.tracks:
+            if track.class_label not in {"person", "dog"}:
+                continue
             x1, y1, x2, y2 = track.bbox
-            color = _RED if restricted else _GREEN
-            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-            label = f"#{track.track_id} {track.class_label} {track.score:.2f}"
-            (tw, th), _ = cv2.getTextSize(label, _FONT, 0.5, 1)
-            cv2.rectangle(frame, (x1, y1 - th - 6), (x1 + tw + 4, y1), color, -1)
-            cv2.putText(frame, label, (x1 + 2, y1 - 4), _FONT, 0.5, _WHITE, 1, cv2.LINE_AA)
+
+            if track.class_label == "person":
+                color = _RED if restricted else _GREEN
+                label = f"#{track.track_id} person {track.score:.2f}"
+                (tw, th), _ = cv2.getTextSize(label, _FONT, 0.5, 1)
+                cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+                cv2.rectangle(frame, (x1, y1 - th - 6), (x1 + tw + 4, y1), color, -1)
+                cv2.putText(frame, label, (x1 + 2, y1 - 4), _FONT, 0.5, _WHITE, 1, cv2.LINE_AA)
+
+            elif track.class_label == "dog":
+                x1, y1, x2, y2 = track.bbox
+                cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+                w, h = max(x2 - x1, 1), max(y2 - y1, 1)
+
+                # Update kinematic history in preview
+                hist = self._dog_hist[(cam_id, track.track_id)]
+                hist["centroids"].append((cx, cy))
+                hist["aspect_ratios"].append(w / float(h))
+
+                # Compute acceleration and aspect-ratio variance
+                max_accel = 0.0
+                centroids = list(hist["centroids"])
+                if len(centroids) >= 3:
+                    velocities = [
+                        math.hypot(centroids[i][0] - centroids[i - 1][0], centroids[i][1] - centroids[i - 1][1])
+                        for i in range(1, len(centroids))
+                    ]
+                    accels = [abs(velocities[i] - velocities[i - 1]) for i in range(1, len(velocities))]
+                    max_accel = max(accels) if accels else 0.0
+
+                ars = list(hist["aspect_ratios"])
+                ar_var = float(np.var(ars)) if len(ars) > 1 else 0.0
+
+                accel_score = min(100.0, (max_accel / 15.0) * 50.0)
+                ar_score = min(100.0, (ar_var / 0.05) * 50.0)
+                risk_score = min(100, int(accel_score + ar_score))
+
+                # Spatial overlap or proximity (within 35px)
+                dog_box = [x1, y1, x2, y2]
+                margin = 35
+                overlap = any(
+                    max(dog_box[0] - margin, h.bbox[0]) <= min(dog_box[2] + margin, h.bbox[2]) and
+                    max(dog_box[1] - margin, h.bbox[1]) <= min(dog_box[3] + margin, h.bbox[3])
+                    for h in humans
+                )
+
+                is_threat = overlap and (max_accel >= 15.0 or ar_var >= 0.05 or risk_score >= 35 or flashing)
+
+                if is_threat:
+                    color = _RED
+                    status_lbl = "ALERT: ATTACK"
+                elif overlap:
+                    color = _ORANGE
+                    status_lbl = "PROXIMITY"
+                else:
+                    color = _GREEN
+                    status_lbl = "Safe"
+
+                cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+
+                # Display risk score above the bounding box if in proximity or threat
+                if overlap or is_threat:
+                    score_text = f"RISK: {risk_score}/100"
+                    (sw, sh), _ = cv2.getTextSize(score_text, _FONT, 0.45, 1)
+                    cv2.rectangle(frame, (x1, y1 - sh - 22), (x1 + sw + 4, y1 - 16), color, -1)
+                    cv2.putText(frame, score_text, (x1 + 2, y1 - 18), _FONT, 0.45, _WHITE, 1, cv2.LINE_AA)
+
+                label = f"#{track.track_id} dog {track.score:.2f} [{status_lbl}]"
+                (tw, th), _ = cv2.getTextSize(label, _FONT, 0.5, 1)
+                cv2.rectangle(frame, (x1, y1 - th - 6), (x1 + tw + 4, y1), color, -1)
+                cv2.putText(frame, label, (x1 + 2, y1 - 4), _FONT, 0.5, _WHITE, 1, cv2.LINE_AA)
 
         # ── HUD top-left ──────────────────────────────────────────────────────
         sched  = self._schedules.get(cam_id)
@@ -246,7 +324,7 @@ class PreviewRenderer:
             (f"TIME: {now.strftime('%H:%M:%S')}",        _WHITE),
             (f"STATUS: {status}",                        s_col),
             (f"SCHEDULE: {s_text}",                      _YELLOW),
-            (f"PERSONS: {packet.scene_features.person_count}", _WHITE),
+            (f"PERSONS: {person_count}  DOGS: {dog_count}", _WHITE),
         ]
         for i, (text, col) in enumerate(hud_lines):
             y = 24 + i * 22

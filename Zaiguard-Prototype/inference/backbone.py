@@ -36,9 +36,16 @@ from core.logger import log
 from core.packets import FramePacket, SceneFeatures, TrackBox, TrackPacket
 
 COCO_LABELS: dict[int, str] = {
-    0: "person", 1: "bicycle", 2: "car", 3: "motorcycle",
-    5: "bus", 7: "truck", 16: "dog", 17: "cat",
+    0: "person",
+    15: "dog",   # cat (fallback)
+    16: "dog",   # dog
+    17: "dog",   # horse (fallback)
+    18: "dog",   # sheep (fallback)
+    19: "dog",   # cow (YOLOv8 often predicts street dogs as cow due to color/build)
+    1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck",   # road_accident needs vehicle tracks
 }
+_DOG_FALLBACK = {15, 17, 18, 19}
+ALLOWED_CLASS_IDS: set[int] = {0, 1, 2, 3, 5, 7, 15, 16, 17, 18, 19}  # person, vehicles, dogs (incl. animal fallbacks)
 
 try:
     import onnxruntime as ort
@@ -99,13 +106,15 @@ def _preprocess(frame: np.ndarray, size: tuple) -> tuple[np.ndarray, float, floa
     return blob, W / size[0], H / size[1]
 
 
-def _postprocess_standard(boxes, scores, labels, sx, sy, conf_thr, nms_iou):
-    mask = scores >= conf_thr
-    boxes, scores, labels = boxes[mask], scores[mask], labels[mask]
+def _postprocess_standard(boxes, scores, labels, sx, sy, conf_thr, nms_iou, allowed_classes=ALLOWED_CLASS_IDS):
+    labels_int = labels.astype(int)
+    mask = (scores >= conf_thr) & np.isin(labels_int, list(allowed_classes))
+    boxes, scores, labels = boxes[mask], scores[mask], labels_int[mask]
     if len(boxes) == 0:
         return np.empty((0, 4)), np.empty(0), np.empty(0, dtype=int)
-    boxes[:, [0, 2]] *= sx
-    boxes[:, [1, 3]] *= sy
+    if sx != 1.0 or sy != 1.0:
+        boxes[:, [0, 2]] *= sx
+        boxes[:, [1, 3]] *= sy
     keep: list[int] = []
     for cls in np.unique(labels):
         idx = np.where(labels == cls)[0]
@@ -119,7 +128,7 @@ def _postprocess_standard(boxes, scores, labels, sx, sy, conf_thr, nms_iou):
     return boxes[keep], scores[keep], labels[keep].astype(int)
 
 
-def _postprocess_yolov8(raw, sx, sy, conf_thr, nms_iou):
+def _postprocess_yolov8(raw, sx, sy, conf_thr, nms_iou, allowed_classes=ALLOWED_CLASS_IDS):
     pred = raw[0].T
     xywh = pred[:, :4]
     cls_scores = pred[:, 4:]
@@ -130,9 +139,11 @@ def _postprocess_yolov8(raw, sx, sy, conf_thr, nms_iou):
     boxes[:, 1] = xywh[:, 1] - xywh[:, 3] / 2
     boxes[:, 2] = xywh[:, 0] + xywh[:, 2] / 2
     boxes[:, 3] = xywh[:, 1] + xywh[:, 3] / 2
+    # Normalize any quadruped animal class ID to standard dog class ID 16
+    labels_mapped = np.where(np.isin(labels, list(_DOG_FALLBACK)), 16, labels)
     # model-space xyxy; _postprocess_standard scales to frame pixels (once)
-    return _postprocess_standard(boxes, scores, labels.astype(float),
-                                  sx, sy, conf_thr, nms_iou)
+    return _postprocess_standard(boxes, scores, labels_mapped.astype(float),
+                                  sx, sy, conf_thr, nms_iou, allowed_classes=allowed_classes)
 
 
 def _to_track_boxes(
@@ -147,9 +158,13 @@ def _to_track_boxes(
         return []
     result = []
     for i in range(len(det)):
+        cls_id = int(det.class_id[i]) if det.class_id is not None else 0
+        if cls_id not in ALLOWED_CLASS_IDS:
+            continue
+        if cls_id in _DOG_FALLBACK:
+            cls_id = 16
         x1, y1, x2, y2 = (int(v) for v in det.xyxy[i])
         score  = float(det.confidence[i]) if det.confidence is not None else 0.0
-        cls_id = int(det.class_id[i]) if det.class_id is not None else 0
         tid    = int(det.tracker_id[i])
         w_b = max(x2 - x1, 1)
         h_b = max(y2 - y1, 1)
@@ -160,7 +175,7 @@ def _to_track_boxes(
             bbox_norm=[round(x1/W, 4), round(y1/H, 4), round(x2/W, 4), round(y2/H, 4)],
             score=round(score, 4),
             class_id=cls_id,
-            class_label=COCO_LABELS.get(cls_id, str(cls_id)),
+            class_label="dog" if cls_id == 16 else COCO_LABELS.get(cls_id, str(cls_id)),
             centroid=[cx, cy],
             centroid_norm=[round(cx/W, 4), round(cy/H, 4)],
             area_px=w_b * h_b,

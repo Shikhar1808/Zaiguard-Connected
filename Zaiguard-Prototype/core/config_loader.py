@@ -150,6 +150,14 @@ class ThresholdConfig(BaseModel):
         default=["no_crash", "crash_type_1", "crash_type_2", "crash_type_3", "crash_type_4"]
     )
     accident_negative_class: int = Field(default=0, ge=0)     # index of "no crash"
+    # ── dog_attack / threat detection ─────────────────────────────────────────
+    dog_attack_accel_threshold: float = Field(default=15.0, ge=0.0)
+    dog_attack_ar_var_threshold: float = Field(default=0.05, ge=0.0)
+    dog_attack_min_frames: int = Field(default=5, ge=1)
+    dog_attack_score: float = Field(default=0.60, ge=0.0, le=1.0)
+    dog_attack_cooldown_s: float = Field(default=30.0, ge=0.0)
+    dog_attack_global_cooldown_s: float = Field(default=15.0, ge=0.0)
+    dog_attack_min_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
 
     # ── clip / snapshot settings ─────────────────────────────────────────────────
     clip_fps:      int = Field(default=5,  ge=1, le=30)

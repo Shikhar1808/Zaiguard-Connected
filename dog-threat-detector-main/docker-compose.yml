@@ -1,0 +1,40 @@
+version: '3.8'
+
+services:
+  detector:
+    build: .
+    volumes:
+      - .:/app
+      - /tmp/.X11-unix:/tmp/.X11-unix
+    environment:
+      - DISPLAY=${DISPLAY:-host.docker.internal:0}
+      - QT_X11_NO_MITSHM=1
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  trainer:
+    build: .
+    volumes:
+      - .:/app
+      - c:/Users/sundr/Vaibhav/Coding/dog_behaviour_detector:/dataset
+    environment:
+      - QT_QPA_PLATFORM=offscreen
+      - YOLO_VERBOSE=True
+    ipc: host
+    shm_size: '2gb'
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    working_dir: /app
