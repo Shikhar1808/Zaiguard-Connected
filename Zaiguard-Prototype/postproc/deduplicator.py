@@ -50,7 +50,7 @@ class Deduplicator(threading.Thread):
         self._last_global: dict[tuple, float] = defaultdict(float)
 
     # event_type → ThresholdConfig field prefix
-    _PREFIX = {"unauth_access": "unauth", "road_accident": "accident", "dog_attack": "dog_attack"}
+    _PREFIX = {"unauth_access": "unauth", "road_accident": "accident", "dog_attack": "dog_attack", "violence": "violence"}
 
     def _min_conf(self, event_type: str) -> float:
         return getattr(self.cfg, f"{self._PREFIX.get(event_type, 'unauth')}_min_confidence")

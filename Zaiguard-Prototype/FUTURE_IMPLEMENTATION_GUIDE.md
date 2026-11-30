@@ -1,25 +1,160 @@
 # Future Implementation Guide — Zaiguard Surveillance System
 
 This document covers everything that's **not yet built** and explains how to
-implement each piece and wire it into the existing project. Read this alongside
-`docs/PIPELINE_CONTRACT.md` for classifier-specific patterns.
+implement each piece and wire it into the existing project. The task tracker
+with status for every item is `remainingShikhar.md`.
 
-> **Current state (July 2026):** The `unauth_access` pipeline is fully
-> functional end-to-end — ingestion, backbone, tracker, classifier,
-> deduplicator, alerter, preview, clip saving. Everything below extends
-> that foundation.
+> **Current state (30 Nov 2026):** `unauth_access`, `dog_attack` and `violence`
+> run end-to-end (ingestion → backbone → classifiers → deduplicator → alerter →
+> Alert Engine). `road_accident` is integrated but switched off (see §5.4).
+> **Section 0 lists problems found in testing — fix those before tuning anything.**
 
 ---
 
 ## Table of Contents
 
+0. [Priority Fixes Found in Testing (Nov 2026)](#0-priority-fixes-found-in-testing-nov-2026)
 1. [Streaming Source Setup (RTSP / Remote Cameras)](#1-streaming-source-setup)
 2. [FastAPI Dashboard Backend](#2-fastapi-dashboard-backend)
 3. [Next.js Frontend](#3-nextjs-frontend)
 4. [Full Working Alert System (Storage Backends)](#4-full-working-alert-system)
-5. [Remaining Pipelines (Violence, Dog Attack, Road Accident)](#5-remaining-pipelines)
+5. [Classifier Pipelines (Violence, Dog Attack, Road Accident)](#5-remaining-pipelines)
 6. [Federated Learning](#6-federated-learning)
 7. [Integration Map — How Everything Connects](#7-integration-map)
+
+---
+
+## 0. Priority Fixes Found in Testing (Nov 2026)
+
+Found while testing the violence integration on the upstream sample videos.
+Order: **0.1 → 0.2 → 0.3 → 0.4 → 0.5**. Run `.venv/Scripts/python -m pytest -q tests/`
+after each (69 passing before). Tracker IDs: N1, N4, N2, N5, N3.
+
+### 0.1 GPU is never used (tracker N1)
+
+**Problem:** The laptop has an RTX 3050, but ONNX Runtime only reports
+`['AzureExecutionProvider', 'CPUExecutionProvider']`, so every model runs on
+the CPU (CPU ~95 %, GPU 0 %). `pyproject.toml` lists both `onnxruntime` and
+`onnxruntime-gpu`; both install into the same `onnxruntime/` folder and the CPU
+wheel overwrote the GPU one. The CUDA 12 / cuDNN 9 DLLs are also missing.
+`_build_session` falls back to CPU without saying so.
+
+**Fix:**
+```toml
+# pyproject.toml — remove "onnxruntime>=1.17", keep only:
+"onnxruntime-gpu[cuda,cudnn]>=1.24.3",   # pulls NVIDIA CUDA/cuDNN as pip wheels
+```
+```bash
+# uv run is broken on this machine → target the venv directly
+uv pip uninstall --python .venv/Scripts/python onnxruntime onnxruntime-gpu
+uv pip install   --python .venv/Scripts/python "onnxruntime-gpu[cuda,cudnn]>=1.24.3"
+```
+```python
+# inference/backbone.py — _build_session(), before creating the CUDA session
+if hasattr(ort, "preload_dlls"):
+    ort.preload_dlls()                       # finds the pip-installed CUDA/cuDNN DLLs
+...
+log.info("ONNX session {} → {}", model_path, sess.get_providers()[0])   # make CPU fallback visible
+```
+**Check:** `CUDAExecutionProvider` is listed; every session logs CUDA; pose
+(yolo11s-pose, 640) drops from ~65–100 ms to ~10 ms. Don't reinstall while a
+test or benchmark is running.
+
+### 0.2 ONNX sessions fight over CPU threads (tracker N4)
+
+**Problem:** Each session uses default `SessionOptions`, so the backbone, pose
+and GRU sessions each start a full spinning thread pool. Pose+GRU took
+**511 ms** per frame next to the backbone, vs **71 ms** with spinning off. Live,
+the violence worker fell ~4 s behind and dropped frames.
+
+**Fix (still needed after 0.1 — it's the CPU fallback path):**
+```python
+# inference/backbone.py — _build_session()
+so = ort.SessionOptions()
+so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+so.intra_op_num_threads = 4                  # optional cap; tune on the target machine
+sess = ort.InferenceSession(model_path, sess_options=so, providers=...)   # both CUDA and CPU branches
+```
+**Check:** `ViolenceClassifier.process()` p50 on CPU at 640 px ≈ 100 ms; a 45 s
+live run on a sample video logs no "frames dropped".
+
+### 0.3 Backbone feeds BGR instead of RGB (tracker N2)
+
+**Problem:** OpenCV frames are BGR; YOLOv8n expects RGB. `_preprocess` in
+`inference/backbone.py` never converts, so persons are missed — found in 0 % of
+`nonviolence.mp4` frames (93 % after converting) and 33 % of `violence.mp4`
+(59 %). This weakens **every** classifier: unauth, dog and violence (violence
+only runs pose when the backbone sees a person).
+
+**Fix (1 line + a test):**
+```python
+def _preprocess(frame, size):
+    H, W = frame.shape[:2]
+    resized = cv2.cvtColor(cv2.resize(frame, size), cv2.COLOR_BGR2RGB)
+    ...
+```
+Test: a pure-red BGR frame must reach the model with red in channel 0.
+Later (measure first): `_preprocess` stretches the frame; ultralytics
+letterboxes with grey padding (see `letterbox()` in `classifiers/violence.py`).
+
+**Check:** re-run the 3 sample videos — more people found, and re-check
+`nonviolence.mp4` for false violence alerts (the upstream model itself raises
+one there).
+
+### 0.4 Violence alert can fire with nobody in it (tracker N5)
+
+**Problem:** `ViolenceClassifier.process()` fires on window history alone. If
+the current frame has no matched person, the alert has `involved_ids=[]` and a
+full-frame box (seen live: p=0.70, people=0).
+
+**Fix:** keep scoring windows, but only fire on a frame with ≥1 matched person:
+```python
+# classifiers/violence.py — process(), before the cooldown check
+if run < self.cfg.violence_min_consecutive or not frame_dict:
+    return None
+```
+Test: a window history at run ≥ 4 with no persons in the frame → no alert.
+
+### 0.5 Choose detections per camera (tracker N3, demo)
+
+**Problem:** Each classifier picks cameras differently — unauth via
+`schedules.yaml` (all entries commented out, so it fires nowhere), violence /
+road_accident via `extensions.classifiers.<name>.cameras`, dog_attack always on
+every camera. The demo needs "unauth on cam 2, dog on cam 1" by editing one list.
+
+**Design:**
+```yaml
+# config/cameras.yaml
+cameras:
+  - camera_id: cam_01
+    detect: [dog_attack]
+  - camera_id: phone_01
+    detect: [unauth_access, violence]
+```
+- `detect` missing → all enabled classifiers; `detect: []` → preview only.
+- Allowed: `unauth_access`, `dog_attack`, `violence`, `road_accident`; a typo
+  fails at startup (validator on `CameraConfig`).
+- Listing `unauth_access` without a `schedules.yaml` entry → always restricted
+  (any person alerts); a schedule entry wins if present.
+- `extensions.classifiers.<name>.enabled` still decides whether the model loads.
+
+**Steps:**
+1. `core/config_loader.py`: `CameraConfig.detect: list[str] | None = None` + validator.
+2. `inference/classifier_runner.py`: take `detect: dict[str, set[str] | None]`; in the
+   loop skip a classifier whose `event_type` isn't in that camera's set.
+3. `core/pipeline.py`: build the map from `cfg.cameras`; add
+   `CameraSchedule(camera_id=..., restricted=True, allowed=[])` for cameras that
+   list unauth without a schedule.
+4. Remove the per-classifier `cameras` filter from `violence.py`, `road_accident.py`,
+   `thresholds.yaml` and `pipeline.py`.
+5. Tests: routing, typo rejected, unauth-without-schedule fires, no `detect` = all.
+
+### 0.6 Testing safety note
+
+`StorageCleanup` deletes `outputs/clips|alerts/<date>` folders older than
+`retention_days` (30) **at every startup**, with `shutil.rmtree` (no Recycle
+Bin). A test run on 30 Nov removed 108 files from Jul/Aug that way. For test runs
+set `retention_days: 0` in the test config, or back up `outputs/` first.
 
 ---
 
@@ -730,77 +865,72 @@ BaseClassifier subclass  →  receives TrackPacket  →  emits AlertCandidate
 The infrastructure handles everything else (deduplication, alerting, storage).
 You only write the detection logic.
 
-### 5.2 `classifiers/violence.py`
+### 5.2 `classifiers/violence.py` — ✅ integrated (Nov 2026)
 
-**What it detects:** Physical violence between people (fighting, shoving, etc.)
+Port of https://github.com/aasthac26/violence-detection.
 
-**Stub already exists:** `ViolenceMeta` in `core/packets.py` (to be added)
+- **Models** (`models/`, gitignored): `yolo11s-pose.onnx` (skeletons),
+  `violence_gru_combined_best.onnx` (bidirectional GRU, `features [B,32,10]` →
+  logit), `feature_mean_combined.npy` / `feature_std_combined.npy` (z-score stats
+  from the repo's `models/` folder — without them every output is wrong).
+- **Per frame:** pose only if the backbone sees a person → each skeleton takes
+  the backbone person track it overlaps most (IoU ≥ 0.3) → 10 features
+  (`classifiers/violence_features.py`, verbatim copy of upstream `features.py` —
+  don't edit it) → 32-frame window → GRU → sigmoid.
+- **Fire:** 4 windows in a row with p > 0.5 among the last 8, then a 30 s
+  per-camera cooldown. Runs in its own worker thread so pose never blocks the
+  other classifiers.
+- **Config:** `violence_*` in `thresholds.yaml`;
+  `extensions.classifiers.violence` (enabled, model paths, cameras).
 
-**Implementation approach:**
+**Test results (upstream sample videos, CPU, every frame, pose 640):**
 
-1. **Subclass `BaseClassifier`** — follow the pattern in `classifiers/unauth_access.py`
-2. **Detection logic** (pick one):
-   - **Pose-based:** Use a lightweight pose model (MoveNet or MediaPipe) to detect
-     aggressive body positions (raised fists, rapid arm movement). Requires a
-     second ONNX model alongside the backbone.
-   - **Motion energy:** Compute optical flow magnitude between consecutive frames.
-     High motion energy concentrated between two nearby tracks = likely violence.
-     Simpler, no extra model needed.
-   - **Interaction graph:** For each pair of `person` tracks within a distance
-     threshold, compute relative velocity and closing speed. Alert when two
-     tracks are close + moving fast toward each other.
-3. **Threshold engine:** Same sliding-window pattern as `unauth_access.py` —
-   count how many recent frames show violence indicators, fire when ratio
-   exceeds threshold.
-4. **Register in pipeline:**
-   ```python
-   # core/pipeline.py
-   from classifiers.violence import ViolenceClassifier
-   self.runner.register(ViolenceClassifier(cfg.thresholds))
-   ```
-5. **Add config:**
-   ```yaml
-   # config/thresholds.yaml → thresholds section
-   violence_min_frames: 5
-   violence_score: 0.70
-   violence_cooldown_s: 60.0
-   violence_min_confidence: 0.60
-   ```
+| Video | Upstream | Ours |
+|---|---|---|
+| violence.mp4 | alert 1.13 s | alert 1.13 s (corr 0.52 — backbone misses people, §0.3) |
+| violence2.mp4 | alert 1.50 s | alert 1.13 s (corr 0.78) |
+| nonviolence.mp4 | **false alert** | no alert — but only because 0 people were found (§0.3) |
 
-### 5.3 `classifiers/dog_attack.py`
+**Still to do:**
+1. §0.1–§0.4 above.
+2. **Frame rate:** trained on ~30 fps video; features are per-frame
+   velocities, so skipped frames raise the score (violence2 mean p: 0.44 at
+   30 fps, 0.55 at 15, 0.88 at 5). Keep `motion_sample_fps` near 25–30 and
+   `motion_threshold: 0` on violence cameras, and avoid frame drops.
+3. **CPU setting until the GPU works:** `violence_pose_size: 480` gives almost
+   the same results as 640 at half the cost (pose 36 vs 65 ms); 384 starts to drift.
+4. **Tune on our own cameras:** the upstream model false-alarms on its own
+   non-violent sample. Measure on our footage, then raise `violence_score` or
+   `violence_min_consecutive` if needed.
+5. IDs come from YOLOv8n tracks, not the pose model's own tracker, so results
+   can differ slightly from upstream. Upstream repo has no stated licence;
+   YOLO11 is AGPL-3.0.
 
-**What it detects:** A dog in aggressive proximity to a person.
+### 5.3 `classifiers/dog_threat.py` — ✅ integrated (teammate, Nov 2026)
 
-**Implementation approach:**
+Acceleration surge, aspect-ratio "thrashing" and dog–person overlap, scored
+0–100. Runs on every camera today (no camera filter — §0.5 fixes that). Its
+federated-learning feature recording only runs when
+`extensions.federated.enabled: true` (default false). Backbone maps
+cat/horse/sheep/cow to dog (classes 15–19 → 16).
 
-1. **Backbone change:** The YOLOv8 backbone already detects `dog` (COCO class 16).
-   Ensure `backbone.py` doesn't filter to `person`-only — it should pass all
-   detected classes through to classifiers.
-2. **Proximity heuristic:** For each frame, check if any `dog` track's bbox
-   overlaps or is within N pixels of any `person` track's bbox. Use IoU or
-   centroid distance.
-3. **Optional — pose-based:** If a pose model is available, check if the dog's
-   bounding box overlaps with the person's lower body (legs/ankles) keypoints.
-4. **Same threshold engine pattern** as above.
+### 5.4 `classifiers/road_accident.py` — integrated, **switched off**
 
-### 5.4 `classifiers/road_accident.py`
+`models/crash_type_model.onnx` (ResNet18 over 32 frames, ImageNet-normalised
+224×224 RGB) outputs **5 crash types**: `0 sideswipe, 1 rear_end, 2 single,
+3 head_on, 4 t_bone`. There is **no "no crash" class**, so the model can only
+say what kind of crash happened, not whether one happened. The old score
+(1 − p[class 0]) is meaningless, so `road_accident.enabled: false`.
 
-**What it detects:** Vehicle collisions or near-misses.
-
-**Implementation approach:**
-
-1. **Backbone change:** Track vehicles (COCO classes: car=2, motorcycle=3,
-   bus=5, truck=7). The backbone already can — just ensure class filtering
-   passes them through.
-2. **Trajectory history:** Maintain a per-track deque of recent centroid
-   positions (last N frames). Compute velocity vector per track.
-3. **Conflict prediction:** For each pair of vehicle tracks:
-   - Compute closing velocity (are they getting closer?)
-   - Project trajectories forward — do they intersect within T seconds?
-   - Check for sudden speed changes (deceleration = braking = near-miss)
-4. **Impact detection:** Sudden track disappearance (merged bboxes) or
-   dramatic velocity change between frames = likely collision.
-5. **Same threshold engine pattern**.
+**To turn it back on, add a crash trigger:**
+1. **Trigger from vehicle tracks (recommended):** the backbone tracks vehicles
+   (car, motorcycle, bus, truck, bicycle). Per vehicle pair: boxes overlapping
+   (IoU > 0) + a sudden speed drop (e.g. > 60 % within 0.5 s) or a track
+   stopping right after contact → "crash happened".
+2. Then run the crash model on that 32-frame clip to label the type; alert
+   confidence comes from the trigger, `crash_type` from the model.
+3. Remove `accident_negative_class` from config and code.
+4. Alternative: a separate yes/no crash model, if one becomes available.
 
 ### 5.5 Registration pattern (all classifiers)
 
@@ -808,18 +938,17 @@ You only write the detection logic.
 # core/pipeline.py — _build() method
 self.runner.register(UnauthAccessClassifier(cfg.schedules, cfg.thresholds))
 
-# Add new ones here:
-if cfg.extensions["classifiers"]["violence"]["enabled"]:
-    from classifiers.violence import ViolenceClassifier
-    self.runner.register(ViolenceClassifier(cfg.thresholds))
+self.runner.register(DogThreatClassifier(cfg.thresholds, fl_enabled=...))
 
-if cfg.extensions["classifiers"]["dog_attack"]["enabled"]:
-    from classifiers.dog_attack import DogAttackClassifier
-    self.runner.register(DogAttackClassifier(cfg.thresholds))
+# Model-based classifiers register only when enabled (see core/pipeline.py):
+vio_cfg = cfg.extensions.get("classifiers", {}).get("violence", {})
+if vio_cfg.get("enabled"):
+    self.runner.register(ViolenceClassifier(cfg.thresholds, model_path=..., pose_model_path=..., ...))
+# road_accident: same pattern
 
-if cfg.extensions["classifiers"]["road_accident"]["enabled"]:
-    from classifiers.road_accident import RoadAccidentClassifier
-    self.runner.register(RoadAccidentClassifier(cfg.thresholds))
+# A new classifier also needs: <prefix>_min_confidence / _global_cooldown_s in
+# ThresholdConfig, its prefix in Deduplicator._PREFIX, and (if its name differs
+# from the engine's Pipeline enum) an entry in AlertEngineClient._PIPELINE_NAME.
 ```
 
 ---

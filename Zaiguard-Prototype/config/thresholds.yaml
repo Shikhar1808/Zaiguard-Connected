@@ -9,7 +9,7 @@ app:
 
 thresholds:
   # ── backbone ───────────────────────────────────────────────────────────────
-  backbone_model: models/onnx/yolo26s.onnx   # High-accuracy YOLO26s detector fine-tuned for dog & human tracking
+  backbone_model: models/onnx/yolov8n.onnx   # temporary; switch to yolo26s.onnx (dog-tuned) once the file is shared
   backbone_input_size: [640, 640]
   backbone_conf: 0.30       # minimum detection confidence to keep a box
   backbone_nms_iou: 0.45
@@ -51,10 +51,11 @@ thresholds:
   accident_cooldown_s: 60.0      # per-camera classifier cooldown
   accident_global_cooldown_s: 60.0
   accident_min_confidence: 0.60  # deduplicator gate
-  # Output index order of the model. Placeholder names — replace with the real
-  # class names from training. accident_negative_class = index of "no crash".
-  accident_class_labels: [no_crash, crash_type_1, crash_type_2, crash_type_3, crash_type_4]
-  accident_negative_class: 0
+  # Output index order of the model (label map from training). There is NO
+  # "no crash" class: the model only says WHAT KIND of crash, assuming one happened.
+  # It cannot detect a crash on its own — needs a separate trigger (tracker B1).
+  accident_class_labels: [sideswipe, rear_end, single, head_on, t_bone]
+  accident_negative_class: 0     # meaningless for this model; removed with the trigger rework
 
   # ── dog_attack / canine threat detector ────────────────────────────────────
   dog_attack_accel_threshold: 10.0      # velocity spike threshold (px/frame^2) — lunges
@@ -64,6 +65,18 @@ thresholds:
   dog_attack_cooldown_s: 10.0           # per-track cooldown in seconds
   dog_attack_global_cooldown_s: 5.0     # per-camera cooldown in seconds
   dog_attack_min_confidence: 0.45       # minimum confidence for deduplicator persistence
+
+  # ── violence (models/violence_gru_combined_best.onnx + yolo11s-pose.onnx) ─────
+  # Trained on ~30 fps video: features are per-frame velocities, so keep
+  # motion_sample_fps near 25–30 and motion_threshold 0 on violence cameras.
+  violence_pose_size: 640               # pose input px; ~100 ms CPU at 640, ~50 at 480, ~35 at 384
+  violence_pose_conf: 0.25              # person score to keep a skeleton
+  violence_score: 0.50                  # p(violence) for one window to count positive (repo value)
+  violence_history: 8                   # recent windows considered (repo value)
+  violence_min_consecutive: 4           # positives in a row to fire (repo value: P 0.84 / R 0.815)
+  violence_cooldown_s: 30.0             # per-camera classifier cooldown
+  violence_global_cooldown_s: 30.0
+  violence_min_confidence: 0.50         # deduplicator gate
   # ── clip / snapshot settings ─────────────────────────────────────────────────
   clip_fps: 5                    # frames saved per second in clip
   clip_pre_s: 3                  # seconds of pre-alert buffer kept per camera
@@ -82,19 +95,23 @@ extensions:
     api_key: "${ALERT_ENGINE_API_KEY:}"   # must equal API_KEY in the engine's .env
     timeout_s: 5
   federated:
-    enabled: true
+    enabled: false               # true = record dog features to outputs/fl_features.jsonl for FL
     server_url: "localhost:8080"
     node_id: "laptop_01"
     head_model: "models/fl/canine_threat_head.pt"
 
   classifiers:
     road_accident:
-      enabled: true
+      enabled: false             # off: model types crashes but can't tell crash vs normal traffic (B1)
       model: models/crash_type_model.onnx
       cameras: []                # camera_ids to watch; empty = all enabled cameras
-#     violence:
-#       enabled: false
-#       model: weights/violence.onnx
+    violence:
+      enabled: true
+      model: models/violence_gru_combined_best.onnx
+      pose_model: models/yolo11s-pose.onnx
+      feature_mean: models/feature_mean_combined.npy
+      feature_std: models/feature_std_combined.npy
+      cameras: []                # camera_ids to watch; empty = all (pose is CPU-heavy: pick 1–2)
 #     dog_attack:
 #       enabled: false
 #       model: weights/dog_attack.onnx

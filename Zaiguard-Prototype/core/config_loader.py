@@ -159,6 +159,16 @@ class ThresholdConfig(BaseModel):
     dog_attack_global_cooldown_s: float = Field(default=15.0, ge=0.0)
     dog_attack_min_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
 
+    # ── violence (pose → 10 features × 32 frames → GRU) ───────────────────────
+    violence_pose_size: int = Field(default=640, ge=160)          # pose model input px (multiple of 32)
+    violence_pose_conf: float = Field(default=0.25, ge=0.0, le=1.0)
+    violence_score: float = Field(default=0.50, ge=0.0, le=1.0)   # p(violence) for a positive window
+    violence_history: int = Field(default=8, ge=1)                # recent windows considered
+    violence_min_consecutive: int = Field(default=4, ge=1)        # positive windows in a row to fire
+    violence_cooldown_s: float = Field(default=30.0, ge=0.0)
+    violence_global_cooldown_s: float = Field(default=30.0, ge=0.0)
+    violence_min_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
+
     # ── clip / snapshot settings ─────────────────────────────────────────────────
     clip_fps:      int = Field(default=5,  ge=1, le=30)
     clip_pre_s:    int = Field(default=3,  ge=0)
@@ -195,6 +205,7 @@ class AppConfig(BaseModel):
     extensions: dict[str, Any] = Field(default_factory=lambda: {
         "classifiers": {
             "road_accident": {"enabled": False, "model": "models/crash_type_model.onnx", "cameras": []},
+            "violence": {"enabled": False},
         },
     })
 

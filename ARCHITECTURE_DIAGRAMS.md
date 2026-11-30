@@ -2,7 +2,7 @@
 
 > **System Overview:** ZaiGuard is an end-to-end, multi-layer AI-powered surveillance and event filtering ecosystem. It bridges Edge Analytics Nodes (multi-camera ingestion, YOLOv8 object detection, ByteTrack tracking, multi-classifier event detection, and edge deduplication) with a Central Middleware Alert Engine (5-layer filtering, sensitivity control, Redis burst suppression, Postgres rule filtering, Qdrant semantic vector search, and alert tiering), backed by a Web Dashboard and a Federated Learning loop.
 
-> **Build status (Nov 2026):** Edge node and alert engine are implemented. Anything labelled **(planned)** — the web dashboard, the Redis alert stream, auto-promotion of rules, the `confirmed_alerts` collection, the violence / dog_attack classifiers, and federated learning — is not built yet.
+> **Build status (Nov 2026):** Edge node and alert engine are implemented. Anything labelled **(planned)** — the web dashboard, the Redis alert stream, auto-promotion of rules, and the `confirmed_alerts` collection — is not built yet. violence, dog_attack and a federated-learning feature buffer were added after this note; road_accident is off until it gets a crash trigger.
 
 ---
 
@@ -155,8 +155,8 @@ flowchart LR
 
     subgraph CLASSIFY["3. Classifier Pipeline"]
         UNAUTH["unauth_access<br/>(schedules.yaml)"]
-        VIOLENCE["violence (planned)"]
-        DOG["dog_attack (planned)"]
+        VIOLENCE["violence<br/>(yolo11s-pose → 10 features<br/>× 32 frames → GRU, own worker thread)"]
+        DOG["dog_attack<br/>(dog_threat.py: acceleration,<br/>thrashing, overlap)"]
         ACCIDENT["road_accident<br/>(crash_type_model.onnx,<br/>32-frame clip ResNet18)"]
     end
 

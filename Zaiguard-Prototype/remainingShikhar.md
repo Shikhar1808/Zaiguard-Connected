@@ -12,6 +12,66 @@ Implementation sketches for larger features are in
 
 ---
 
+## ⏭️ Next up — planned, not started (30 Nov 2026)
+
+Changes agreed in design, waiting to be implemented. Do them in this order:
+N1 → N4 → N2 → N5 → N3 (N4 is small and makes N1's numbers meaningful). Each one: run `.venv/Scripts/python -m pytest -q tests/` after (69 passing before).
+
+### N1. Run the models on the GPU (RTX 3050) — 🔴 High
+- **What:** The GPU sits at 0% because ONNX Runtime only sees the CPU (`ort.get_available_providers()` → `['AzureExecutionProvider', 'CPUExecutionProvider']`). Cause: `pyproject.toml` lists both `onnxruntime` (CPU) and `onnxruntime-gpu`. Both install into the same `onnxruntime/` folder, and the CPU wheel overwrote the GPU one's core module. The CUDA 12 / cuDNN 9 DLLs it needs are also missing (torch here is the CPU build, so it can't supply them). `_build_session` then silently falls back to CPU.
+- **Steps:**
+  1. `pyproject.toml`: delete `"onnxruntime>=1.17"`, change `"onnxruntime-gpu>=1.24.3"` → `"onnxruntime-gpu[cuda,cudnn]>=1.24.3"` (pulls NVIDIA's CUDA/cuDNN as pip wheels — no system CUDA install).
+  2. Reinstall (`uv run` is broken on this machine, so target the venv directly):
+     `uv pip uninstall --python .venv/Scripts/python onnxruntime onnxruntime-gpu` then
+     `uv pip install --python .venv/Scripts/python "onnxruntime-gpu[cuda,cudnn]>=1.24.3"`.
+  3. `inference/backbone.py` `_build_session`: call `ort.preload_dlls()` (guarded with `hasattr`) before creating the CUDA session, and log `sess.get_providers()[0]` so a CPU fallback is visible in the log.
+  4. Verify: `CUDAExecutionProvider` is listed; time yolov8n, yolo11s-pose (640), GRU on GPU vs CPU (CPU baseline: pose 100 ms @640, 51 @480, 34 @384; GRU 6 ms).
+- **Stays on CPU (fine):** video decode, motion gate, ByteTrack, feature maths, preview drawing.
+- **Done when:** the app log shows CUDA for every model session, pose runs in ~10 ms, and violence keeps up at 25 fps without "frames dropped" warnings.
+- **Don't do while** a CPU benchmark / test run is in progress — swapping ONNX Runtime breaks it.
+
+### N2. Backbone feeds BGR instead of RGB — 🔴 High (hurts every classifier)
+- **What:** OpenCV frames are BGR; YOLOv8n was trained on RGB. `inference/backbone.py` `_preprocess` never converts (the only `cvtColor` in the pipeline is the grayscale motion gate). Measured on the violence sample videos: persons found in 0% of `nonviolence.mp4` frames as BGR vs 93% as RGB; 33% vs 59% on `violence.mp4`. Fewer persons → fewer unauth / dog / violence detections (violence only runs pose when the backbone sees a person).
+- **Fix (1 line):** in `_preprocess`: `resized = cv2.cvtColor(cv2.resize(frame, size), cv2.COLOR_BGR2RGB)`. Add a test that a red-only frame reaches the model as channel 0.
+- **Later, optional:** `_preprocess` also stretches the frame instead of letterboxing (ultralytics pads with grey 114). Measure after the colour fix before changing it.
+- **Done when:** re-run of the 3 sample videos shows the higher person-detection rates above, and `nonviolence.mp4` is re-checked for false violence alerts (the upstream repo itself alerts on it at full frame rate). Test scripts to re-use: `run_compare.py` / `analyze.py` (were in the session scratchpad — copy them out first if wanted; scratch is cleared on reboot).
+
+### N4. ONNX Runtime sessions fight over CPU threads — 🔴 High
+- **What:** Every session (`_build_session` in `inference/backbone.py`) uses default `SessionOptions`, so the backbone, pose and GRU sessions each start a full-size spinning thread pool. Measured: pose+GRU p50 **511 ms** in one process with the backbone, **71 ms** with `session.intra_op.allow_spinning = "0"`. In the live run this made the violence worker fall ~4 s behind real time and drop frames — and dropped frames inflate the velocity features (see N2/C3).
+- **Fix:** in `_build_session`, `so = ort.SessionOptions(); so.add_session_config_entry("session.intra_op.allow_spinning", "0")`, optionally cap `so.intra_op_num_threads` (e.g. 4), and pass `sess_options=so` to both the CUDA and CPU constructors. Still worth doing after N1 (CPU fallback path).
+- **Done when:** `ViolenceClassifier.process()` p50 on CPU at 640 px drops to ~100 ms, and a 45 s live run on `violence.mp4` has no "frames dropped" warning.
+
+### N5. Violence alert can fire with nobody in it — 🟡 Medium
+- **What:** `classifiers/violence.py` (`process`) fires on the window history alone. If the current frame has no matched person, the alert has `involved_ids=[]` and a full-frame bbox — seen both offline and live on `violence.mp4` (p=0.70, people=0).
+- **Fix:** only fire when the current frame has ≥1 matched person (keep the window history, just wait for a frame with people); test it.
+- **Done when:** no violence alert has empty `involved_ids`.
+
+### N3. Choose detections per camera (`detect:` in `cameras.yaml`) — 🟡 Medium (demo)
+- **What:** Today each classifier picks cameras differently: unauth = cameras in `schedules.yaml` (all entries are commented out, so unauth fires nowhere), violence / road_accident = `extensions.classifiers.<name>.cameras`, dog_attack = always every camera. Goal for the demo: swap e.g. "unauth on cam 2, dog on cam 1" by editing one list.
+- **Design:**
+  ```yaml
+  cameras:
+    - camera_id: cam_01
+      detect: [dog_attack]
+    - camera_id: phone_01
+      detect: [unauth_access, violence]
+  ```
+  - `detect` missing → camera runs every enabled classifier (old configs keep working). `detect: []` → preview only.
+  - Allowed names: `unauth_access`, `dog_attack`, `violence`, `road_accident`. Typo → startup error (Pydantic validator on `CameraConfig`).
+  - A camera that lists `unauth_access` but has no `schedules.yaml` entry → **always restricted** (any person alerts). A schedule entry, if present, wins.
+  - `extensions.classifiers.<name>.enabled` still decides whether the model loads; `detect:` decides where it runs. Listed-but-disabled → skipped with a warning.
+- **Steps:**
+  1. `core/config_loader.py`: `CameraConfig.detect: list[str] | None = None` + validator; drop `"cameras": []` from the extensions default.
+  2. `inference/classifier_runner.py`: take `detect: dict[camera_id, set[str] | None]`; in the loop skip `clf` when the camera's set is not None and `clf.event_type` isn't in it.
+  3. `core/pipeline.py`: build that map from `cfg.cameras`, pass it to the runner; add `CameraSchedule(camera_id, restricted=True, allowed=[])` for cameras that list unauth without a schedule.
+  4. Remove the per-classifier camera filter: `self.cameras` in `classifiers/violence.py` and `classifiers/road_accident.py`, the `cameras:` keys in `config/thresholds.yaml`, and the `cameras=` args in `pipeline.py`.
+  5. `config/cameras.yaml`: add commented `detect:` examples on each camera. Short note in `README.md`.
+  6. Tests: routing (a `[dog_attack]` camera never reaches unauth), typo rejected, unauth-without-schedule fires, no `detect` = all.
+- **Not included:** changing cameras while running (restart instead), per-camera thresholds.
+- **Done when:** swapping two `detect:` lists and restarting moves the detections between cameras, with the tests above passing.
+
+---
+
 ## ✅ Done (for reference)
 
 | Area | Component | Notes |
@@ -72,8 +132,10 @@ Implementation sketches for larger features are in
 
 ## B. Gaps inside built features
 
-### B1. Crash model is not validated — 🔴 High
-- **What:** Class names are unknown (placeholders `crash_type_1…4` in `thresholds.yaml`), and "index 0 = no crash" is unproven. Results on real footage (Mixkit clips, 5 fps, 32-frame windows):
+### B1. Crash model can't detect crashes, only type them — 🔴 High
+- **Update (2026-11-30):** label map confirmed: `0 sideswipe, 1 rear_end, 2 single, 3 head_on, 4 t_bone`. There is **no "no crash" class**, so "crash prob = 1 − p[0]" is meaningless (it is really "not sideswipe"). The table below was scored that way and is invalid as a detection test. `road_accident` is now `enabled: false`.
+- **Fix needed:** a separate crash trigger decides *whether* a crash happened. Option: vehicle tracks from the backbone — boxes overlapping + sudden speed drop (same geometry/speed work as C1/dog-attack). Option: a binary crash/no-crash model. Then run this model only on triggered clips to label the type. Remove `accident_negative_class`; alert confidence comes from the trigger, the type from this model.
+- **Old results** (Mixkit clips, 5 fps, 32-frame windows, wrong score):
 
   | Clip | Content | Mean / max crash prob | Fires? |
   |---|---|---|---|
@@ -149,9 +211,18 @@ Implementation sketches for larger features are in
 - **Where:** `inference/backbone.py` (`_build_scene`), `ingestion/frame_sampler.py`, `core/packets.py` (`FramePacket`).
 - **Done when:** both fields carry real values (or are removed), with a test.
 
-### C3. Violence classifier — 🟠 Low
-- **What:** Nothing exists (no `ViolenceMeta` stub either, despite older notes). Needs motion energy (optical flow or pose), interaction between nearby person tracks, and the standard threshold pattern. The engine already accepts `violence`.
-- **Where:** new `classifiers/violence.py`.
+### C3. Violence classifier — ✅ Integrated (2026-11-30), tuning left
+- **Done:** `classifiers/violence.py` + `violence_features.py` (verbatim port of aasthac26/violence-detection). yolo11s-pose → 10 features → 32-frame GRU → run of 4 positives in 8 windows. Own worker thread, so pose (~100 ms CPU at 640 px) never blocks the other classifiers. Mean/std files in `models/`.
+- **Test on upstream sample videos (30 Nov, CPU, every frame, pose 640):**
+
+  | Video | Upstream repo | Ours | Note |
+  |---|---|---|---|
+  | violence.mp4 | alert 1.13 s, mean p 0.59 | alert 1.13 s, mean p 0.28 | corr 0.52 — backbone tracks a person in only 53/288 frames (N2) |
+  | violence2.mp4 | alert 1.50 s, mean p 0.43 | alert 1.13 s, mean p 0.44 | corr 0.78, people count matches 95% of frames |
+  | nonviolence.mp4 | **false alert** 1.13 s | no alert | ours is blind here (0 people found, N2), not smarter |
+
+  Frame rate: at 15 fps / 5 fps violence2's mean p rises to 0.55 / 0.88 (velocity features grow when frames are skipped). Pose size: 480 ≈ 640 in results at half the cost; 384 starts to drift. Pose alone: 65 / 36 / 25 ms at 640 / 480 / 384.
+- **Left:** (0) N2, N4, N5 above. (1) on CPU the worker drops frames when it falls behind, which inflates per-frame velocities — use GPU, a smaller `violence_pose_size`, or 1 camera. (2) Our person IDs come from the YOLOv8n tracks (IoU match), not the pose model's own tracker — results can differ slightly from the repo. (3) Validate on our own camera footage; licence of the upstream repo is unstated (YOLO11 is AGPL-3.0).
 
 ### C4. Web dashboard — 🟡 Medium
 - **What:** No code (`Zaiguard-Prototype/dashboard/` is an empty package). Planned: FastAPI backend (`/api/alerts`, `/api/alerts/{id}`, `/api/cameras`, `/api/clips/{file}`, `WS /ws/alerts`) and a Next.js frontend (overview, alert list/detail, camera matrix, clip player, Dismiss/Confirm buttons calling the engine's `POST /feedback` with the API key).

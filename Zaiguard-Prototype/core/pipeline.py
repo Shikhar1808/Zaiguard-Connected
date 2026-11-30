@@ -22,6 +22,7 @@ import time
 from classifiers.road_accident import RoadAccidentClassifier
 from classifiers.dog_threat import DogThreatClassifier
 from classifiers.unauth_access import UnauthAccessClassifier
+from classifiers.violence import ViolenceClassifier
 from core.config_loader import AppConfig
 from core.logger import log
 from core.queue_bus import QueueBus
@@ -72,7 +73,8 @@ class Pipeline:
             UnauthAccessClassifier(cfg.schedules, cfg.thresholds)
         )
         self.runner.register(
-            DogThreatClassifier(cfg.thresholds)
+            DogThreatClassifier(cfg.thresholds,
+                                fl_enabled=cfg.extensions.get("federated", {}).get("enabled", False))
         )
         acc_cfg = cfg.extensions.get("classifiers", {}).get("road_accident", {})
         if acc_cfg.get("enabled"):
@@ -82,7 +84,17 @@ class Pipeline:
                 camera_labels={c.camera_id: c.label for c in cfg.cameras},
                 cameras=acc_cfg.get("cameras") or [],
             ))
-        # self.runner.register(ViolenceClassifier(...))
+        vio_cfg = cfg.extensions.get("classifiers", {}).get("violence", {})
+        if vio_cfg.get("enabled"):
+            self.runner.register(ViolenceClassifier(
+                cfg.thresholds,
+                model_path=vio_cfg.get("model", "models/violence_gru_combined_best.onnx"),
+                pose_model_path=vio_cfg.get("pose_model", "models/yolo11s-pose.onnx"),
+                mean_path=vio_cfg.get("feature_mean", "models/feature_mean_combined.npy"),
+                std_path=vio_cfg.get("feature_std", "models/feature_std_combined.npy"),
+                camera_labels={c.camera_id: c.label for c in cfg.cameras},
+                cameras=vio_cfg.get("cameras") or [],
+            ))
 
         self.dedup = Deduplicator(
             in_queue=bus.alert_candidates,

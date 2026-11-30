@@ -96,6 +96,7 @@ newMix/
 | **Animal Class Normalization** | ✅ Complete | Maps quadruped classes (cat, cow, horse, sheep) to dog so street dogs are never missed. |
 | **ByteTrack Tracking** | ✅ Complete | Tracks people and dogs with persistent track IDs across frames. |
 | **Unauthorized Access Classifier** | ✅ Complete | Validates camera violations based on schedules in `config/schedules.yaml`. |
+| **Violence Classifier** | ✅ Integrated | YOLO11s-pose skeletons → 10 interaction/motion features × 32 frames → bidirectional GRU (port of aasthac26/violence-detection). Runs in its own worker thread; fires on 4 positive windows in a row. |
 | **Dog Threat & Overlap Classifier** | ✅ Complete | Real-time acceleration surge (>10 px/frame²), thrashing variance (>0.03), and 35px proximity risk scoring (0-100). |
 | **Cross-Device Federated Learning** | ✅ Complete | Flower FedAvg multi-laptop network, local dataset ingestion, and non-IID edge mimicry engine. |
 | **Edge Deduplication** | ✅ Complete | Local confidence and camera cooldown gates suppress burst alarms. |

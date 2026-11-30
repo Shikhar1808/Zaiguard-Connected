@@ -47,9 +47,10 @@ class DogThreatClassifier(BaseClassifier):
 
     event_type: str = "dog_attack"
 
-    def __init__(self, thresholds: ThresholdConfig) -> None:
+    def __init__(self, thresholds: ThresholdConfig, fl_enabled: bool = False) -> None:
         super().__init__()
         self.cfg = thresholds
+        self.fl_enabled = fl_enabled   # extensions.federated.enabled
 
         # Configurable thresholds with safe fallbacks
         self.accel_threshold = getattr(thresholds, "dog_attack_accel_threshold", 15.0)
@@ -219,32 +220,33 @@ class DogThreatClassifier(BaseClassifier):
             }
 
             # Buffer telemetry to Federated Learning Bridge
-            try:
-                from federated.fl_bridge import record_threat_event
-                dog_area_norm = dog.area_px / max(frame_w * frame_h, 1)
-                if overlapping_human:
-                    px, py = overlapping_human.centroid
-                    dx, dy = dog.centroid[0] - px, dog.centroid[1] - py
-                    person_dist_norm = math.hypot(dx, dy) / max(math.hypot(frame_w, frame_h), 1)
-                    person_score = overlapping_human.score
-                else:
-                    person_dist_norm = 1.0
-                    person_score = 0.0
-                motion_energy = max_accel * (1.0 + ar_var * 10.0)
+            if self.fl_enabled:
+                try:
+                    from federated.fl_bridge import record_threat_event
+                    dog_area_norm = dog.area_px / max(frame_w * frame_h, 1)
+                    if overlapping_human:
+                        px, py = overlapping_human.centroid
+                        dx, dy = dog.centroid[0] - px, dog.centroid[1] - py
+                        person_dist_norm = math.hypot(dx, dy) / max(math.hypot(frame_w, frame_h), 1)
+                        person_score = overlapping_human.score
+                    else:
+                        person_dist_norm = 1.0
+                        person_score = 0.0
+                    motion_energy = max_accel * (1.0 + ar_var * 10.0)
 
-                record_threat_event(
-                    max_accel=max_accel,
-                    ar_var=ar_var,
-                    overlap=overlap_detected,
-                    dog_conf=dog.score,
-                    person_conf=person_score,
-                    dog_area_norm=dog_area_norm,
-                    person_dist_norm=person_dist_norm,
-                    motion_energy=motion_energy,
-                    risk_score=risk_score,
-                )
-            except Exception:
-                pass
+                    record_threat_event(
+                        max_accel=max_accel,
+                        ar_var=ar_var,
+                        overlap=overlap_detected,
+                        dog_conf=dog.score,
+                        person_conf=person_score,
+                        dog_area_norm=dog_area_norm,
+                        person_dist_norm=person_dist_norm,
+                        motion_energy=motion_energy,
+                        risk_score=risk_score,
+                    )
+                except Exception:
+                    pass
             # Violation condition: Human-Dog overlap/proximity WITH threat kinematics or risk score >= 35
             in_violation = overlap_detected and (is_threat or risk_score >= 35)
 
