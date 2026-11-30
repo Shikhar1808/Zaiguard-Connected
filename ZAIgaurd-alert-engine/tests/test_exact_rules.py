@@ -2,10 +2,10 @@
 Tests for layers/suppression/exact_rules.py
 =============================================
 These tests run against your LIVE local Postgres container.
-Docker must be running with zaiguard_postgres healthy before
+Docker must be running with zaiguard_final_postgres healthy before
 running this file.
 
-    docker compose ps   ← should show zaiguard_postgres healthy
+    docker compose ps   ← should show zaiguard_final_postgres healthy
     pytest tests/test_exact_rules.py -v
 
 WHY LIVE POSTGRES (not mocked)
@@ -169,7 +169,7 @@ class TestNoMatchingRule:
 
     async def test_rule_for_different_pipeline_does_not_match(self):
         async with db_session_scope() as session:
-            rule_id = await insert_rule(session, pipeline="fire")
+            rule_id = await insert_rule(session, pipeline="accident")
 
         event = make_alert_event(pipeline=Pipeline.VIOLENCE)
         async with db_session_scope() as session:
@@ -561,7 +561,7 @@ class TestWriteSuppressionRule:
         async with db_session_scope() as session:
             rule_id = await write_suppression_rule(
                 camera_id="CAM_TEST_UUID",
-                pipeline="fire",
+                pipeline="accident",
                 zone_id=None,
                 hour_start=None,
                 hour_end=None,

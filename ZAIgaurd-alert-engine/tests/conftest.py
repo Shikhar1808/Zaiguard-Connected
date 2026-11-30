@@ -37,7 +37,6 @@ import pytest_asyncio
 from sqlalchemy import text
 
 
-
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def cleanup_test_rules():
     """
@@ -53,8 +52,6 @@ async def cleanup_test_rules():
     async def _delete():
         try:
             async with db_session_scope() as session:
-                # same migration main.py runs at startup; pipeline tests skip lifespan
-                await session.execute(text("ALTER TABLE alert_log ADD COLUMN IF NOT EXISTS description TEXT"))
                 await session.execute(
                     text(
                         "DELETE FROM suppression_rules "
@@ -70,6 +67,13 @@ async def cleanup_test_rules():
             await qclient.close()
         except Exception:
             pass
+
+    try:
+        from config.database import engine
+        from db.runtime_schema import ensure_runtime_schema
+        await ensure_runtime_schema(engine)
+    except Exception:
+        pass
 
     await _delete()
     yield

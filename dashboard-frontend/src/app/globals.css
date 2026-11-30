@@ -1,0 +1,183 @@
+@import "tailwindcss";
+
+/* ──────────────────────────────────────────────────────────────────────────
+   ZaiGuard design tokens — palette and rhythm taken from the reference site
+   (collectifparcelles.com): warm off-white, near-black ink, section themes
+   mint/teal · pink/slate · yellow/brown, chamfered shapes, thin rules.
+   ────────────────────────────────────────────────────────────────────────── */
+
+:root {
+  --bg: #faf8f4;
+  --surface: #faf8f4;
+  --surface-2: #f1eee7;
+  --ink: #1e1e1b;
+  --ink-2: #4f4d48;
+  --muted: #5c5b57;           /* ≥ 4.5:1 on the off-white and every pastel accent */
+  --line: #1e1e1b;
+  --line-soft: rgb(30 30 27 / 0.14);
+  --overlay: rgb(30 30 27 / 0.45);
+
+  --teal: #02484f;
+  --mint: #c9ead9;
+  --slate: #1a3d59;
+  --pink: #ffdae1;
+  --pink-2: #fea5b5;
+  --brown: #54423c;
+  --yellow: #fbeeb5;
+  --peach: #fcd9c4;
+
+  --crit: #a11f15;           /* severity colours: ≥ 4.5:1 on every page accent */
+  --high: #8a3f08;
+  --med: #664e00;
+  --low: #02484f;
+  --ok: #17613d;
+  --on-strong: #ffffff;       /* text on crit/ok/med fills */
+
+  --accent-bg: var(--bg);
+  --accent-ink: var(--ink);
+  --accent-soft: var(--surface-2);
+
+  /* chart category palette (distinct, theme-aware) */
+  --c1: #1a3d59; --c2: #f07f95; --c3: #b85a12; --c4: #02484f;
+  --c5: #8a6a00; --c6: #54423c; --c7: #6b7fa8; --c8: #4f4d48;
+
+  --cut: 22px;
+  --rail: 172px;
+  --radius: 0px;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #141412;
+  --surface: #1b1b18;
+  --surface-2: #24241f;
+  --ink: #f3f0ea;
+  --ink-2: #c9c5bb;
+  --muted: #9a978f;
+  --line: #e9e5dc;
+  --line-soft: rgb(250 248 244 / 0.14);
+  --overlay: rgb(0 0 0 / 0.6);
+
+  --crit: #ff6b5e;
+  --high: #ff9f4a;
+  --med: #f2c94c;
+  --low: #6fd3c0;
+  --ok: #57d18f;
+  --on-strong: #141412;
+  --c1: #8fb8de; --c2: #fea5b5; --c3: #ff9f4a; --c4: #6fd3c0;
+  --c5: #f2c94c; --c6: #d7b8a8; --c7: #b3a6ff; --c8: #c9c5bb;
+  color-scheme: dark;
+}
+
+/* Page accent themes (like the reference site's section colours) */
+[data-accent="mint"]   { --accent-bg: var(--mint);   --accent-ink: var(--teal);  --accent-soft: #b6dfca; }
+[data-accent="pink"]   { --accent-bg: var(--pink);   --accent-ink: var(--slate); --accent-soft: #f7c6d0; }
+[data-accent="yellow"] { --accent-bg: var(--yellow); --accent-ink: var(--brown); --accent-soft: #f3e19a; }
+[data-theme="dark"] [data-accent="mint"]   { --accent-bg: #0f2a2b; --accent-ink: #c9ead9; --accent-soft: #163a3b; }
+[data-theme="dark"] [data-accent="pink"]   { --accent-bg: #231a22; --accent-ink: #ffdae1; --accent-soft: #33242f; }
+[data-theme="dark"] [data-accent="yellow"] { --accent-bg: #24211a; --accent-ink: #fbeeb5; --accent-soft: #333022; }
+
+/* Accessibility panel preferences (lib/prefs.tsx) */
+html[data-contrast="high"] { --muted: var(--ink-2); --line-soft: rgb(30 30 27 / 0.4); }
+html[data-theme="dark"][data-contrast="high"] { --line-soft: rgb(250 248 244 / 0.45); }
+html[data-spacing="wide"] body { letter-spacing: 0.03em; word-spacing: 0.12em; line-height: 1.85; }
+html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-motion="reduced"] *::after {
+  animation-duration: 0.001ms !important; animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important; scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+}
+
+@theme inline {
+  --font-sans: var(--font-manrope), system-ui, sans-serif;
+  --font-display: var(--font-display-face), var(--font-manrope), sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-accent: var(--accent-bg);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-crit: var(--crit);
+  --color-high: var(--high);
+  --color-med: var(--med);
+  --color-low: var(--low);
+  --color-ok: var(--ok);
+  --color-on-strong: var(--on-strong);
+  --color-teal: var(--teal);
+  --color-mint: var(--mint);
+  --color-slate: var(--slate);
+  --color-pink: var(--pink);
+}
+
+html { background: var(--bg); }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+::selection { background: var(--pink-2); color: #1e1e1b; }
+@layer base {
+  :focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+  input:focus-visible, select:focus-visible { outline: none; }
+}
+
+.font-display { font-family: var(--font-display); font-weight: 400; letter-spacing: 0.005em; }
+.lede { font-weight: 300; color: var(--muted); line-height: 1.25; }
+
+/* ── chamfered shapes ─────────────────────────────────────────────────────── */
+.cut-tr { clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%); }
+.cut-bl { clip-path: polygon(0 0, 100% 0, 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut))); }
+.cut-br { clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%); }
+.cut-tl { clip-path: polygon(var(--cut) 0, 100% 0, 100% 100%, 0 100%, 0 var(--cut)); }
+.cut-tr-bl { clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut))); }
+
+/* outlined chamfer: outer = line colour, inner = surface, 1px apart */
+.frame { background: var(--line); padding: 1px; }
+.frame-soft { background: var(--line-soft); padding: 1px; }
+.frame > .frame-inner, .frame-soft > .frame-inner { background: var(--surface); height: 100%; --cut: calc(var(--cut-outer, 22px) - 0.42px); }
+.accent .frame > .frame-inner, .frame-inner.on-accent { background: var(--accent-bg); }
+
+/* nav underline like the reference site's anchor nav */
+.nav-link { position: relative; padding-bottom: 4px; color: var(--ink-2); transition: color .2s ease; }
+.nav-link::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px;
+  background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform .25s ease; }
+.nav-link:hover { color: var(--ink); }
+.nav-link:hover::after, .nav-link[aria-current="page"]::after { transform: scaleX(1); }
+.nav-link[aria-current="page"] { color: var(--ink); }
+
+/* vertical wordmark marquee in the left rail */
+.rail-word { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+@keyframes rail-scroll { from { transform: rotate(180deg) translateY(0); } to { transform: rotate(180deg) translateY(-50%); } }
+.rail-word.animate { animation: rail-scroll 60s linear infinite; }
+
+/* decorative wandering polygon */
+@keyframes drift { 0%,100% { transform: translate(0,0) rotate(0deg); } 50% { transform: translate(-18px,12px) rotate(4deg); } }
+.drift { animation: drift 18s ease-in-out infinite; }
+
+/* live pulse */
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 currentColor; } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.pulse { animation: pulse-ring 1.8s ease-out infinite; }
+@keyframes slide-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.slide-in { animation: slide-in .35s ease both; }
+@keyframes flash { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
+.flash { animation: flash 1s ease-in-out 3; }
+
+/* grass-like dark texture for hero blocks (no image assets needed) */
+.texture-dark {
+  background-color: #17221c;
+  background-image:
+    radial-gradient(ellipse at 20% 30%, rgb(120 150 120 / .22), transparent 55%),
+    radial-gradient(ellipse at 80% 70%, rgb(90 120 100 / .18), transparent 50%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.75 0 0 0 0 0.85 0 0 0 0 0.75 0 0 0 0.35 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.scrollbar-thin { scrollbar-width: thin; }
+.tabular { font-variant-numeric: tabular-nums; }

@@ -117,6 +117,14 @@ async def process_event(
     # ── Layer 1: Threshold Gate ──────────────────────────────
     gate_result = await run_threshold_gate(raw_event)
 
+    def audit(outcome: str, layer: str | None = None, reason: str | None = None,
+              alert_id: str | None = None, escalation: bool = False,
+              suppression_score: float | None = None):
+        return _write_event_log(
+            db_session, raw_event, gate_result.effective_threshold, outcome,
+            layer, reason, alert_id, escalation, suppression_score,
+        )
+
     if not gate_result.passed:
         logger.info(
             "pipeline.dropped",
@@ -129,6 +137,7 @@ async def process_event(
                 "effective_threshold": gate_result.effective_threshold,
             },
         )
+        await audit("dropped", "1_threshold_gate", "confidence_below_effective_threshold")
         return None
 
     # ── Layer 2: Enrichment ──────────────────────────────────
@@ -148,6 +157,7 @@ async def process_event(
                 "dedup_key": dedup_result.dedup_key,
             },
         )
+        await audit("dropped", "3_dedup", "duplicate_of_active_incident", event.alert_id)
         return None
 
     if dedup_result.is_escalation:
@@ -173,6 +183,8 @@ async def process_event(
                 "matched_rule_id": exact_result.matched_rule_id,
             },
         )
+        await audit("dropped", "4a_exact_rules", "matched_explicit_suppression_rule",
+                    event.alert_id, dedup_result.is_escalation)
         return None
 
     # ── Layer 4B: Semantic Suppression (Qdrant) ──────────────
@@ -189,6 +201,8 @@ async def process_event(
                 "nearest_alert_id": semantic_result.nearest_alert_id,
             },
         )
+        await audit("dropped", "4b_semantic", "matched_dismissed_alert_pattern",
+                    event.alert_id, dedup_result.is_escalation, semantic_result.nearest_score)
         return None
 
     # ── Layer 5: Tier Assignment ──────────────────────────────
@@ -201,6 +215,9 @@ async def process_event(
 
     # ── Persist to alert_log (audit trail) ───────────────────
     await _write_alert_log(dashboard_alert, db_session, build_alert_description(event))
+    await audit("alert", alert_id=dashboard_alert.alert_id,
+                escalation=dedup_result.is_escalation,
+                suppression_score=semantic_result.nearest_score)
 
     logger.info(
         "pipeline.alert_emitted",
@@ -214,6 +231,59 @@ async def process_event(
     )
 
     return dashboard_alert
+
+
+# ─────────────────────────────────────────────────────────────
+# event_log writer — one row per received event (see db/runtime_schema.py)
+# ─────────────────────────────────────────────────────────────
+
+async def _write_event_log(
+    session: AsyncSession,
+    raw: RawDetectionEvent,
+    effective_threshold: float | None,
+    outcome: str,
+    drop_layer: str | None,
+    drop_reason: str | None,
+    alert_id: str | None,
+    is_escalation: bool,
+    suppression_score: float | None,
+) -> None:
+    """
+    Analytics audit row. Never allowed to break event processing: on any
+    failure (e.g. table missing on an old database) it logs and carries on.
+    """
+    try:
+        await session.execute(
+            text("""
+                INSERT INTO event_log
+                    (event_time, pipeline, camera_id, zone_id, raw_confidence,
+                     effective_threshold, hour_of_day, outcome, drop_layer,
+                     drop_reason, alert_id, is_escalation, suppression_score)
+                VALUES
+                    (:event_time, :pipeline, :camera_id, :zone_id, :raw_confidence,
+                     :effective_threshold, :hour_of_day, :outcome, :drop_layer,
+                     :drop_reason, :alert_id, :is_escalation, :suppression_score)
+            """),
+            {
+                "event_time": raw.timestamp,
+                "pipeline": raw.pipeline.value,
+                "camera_id": raw.camera_id,
+                "zone_id": raw.zone_id,
+                "raw_confidence": raw.raw_confidence,
+                "effective_threshold": effective_threshold,
+                "hour_of_day": raw.timestamp.hour,
+                "outcome": outcome,
+                "drop_layer": drop_layer,
+                "drop_reason": drop_reason,
+                "alert_id": alert_id,
+                "is_escalation": bool(is_escalation),
+                "suppression_score": suppression_score,
+            },
+        )
+        await session.commit()
+    except Exception as exc:
+        await session.rollback()
+        logger.warning("event_log write failed: %s", exc)
 
 
 # ─────────────────────────────────────────────────────────────

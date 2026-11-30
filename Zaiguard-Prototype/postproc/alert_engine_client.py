@@ -30,11 +30,9 @@ from pathlib import Path
 
 import requests
 
+from classifiers.registry import engine_pipeline_for
 from core.logger import log
 from core.packets import ConfirmedAlert
-
-_PIPELINE_NAME = {"road_accident": "accident"}
-
 
 class AlertEngineClient:
     def __init__(
@@ -75,13 +73,16 @@ class AlertEngineClient:
             pipeline_features["crash_type"] = alert.extra["crash_type"]
 
         return {
-            # Alert Engine's Pipeline enum calls it "accident"
-            "pipeline": _PIPELINE_NAME.get(alert.event_type, alert.event_type),
+            # Prototype event type -> engine pipeline (e.g. road_accident -> accident)
+            "pipeline": engine_pipeline_for(alert.event_type),
             "raw_confidence": alert.confidence,
             "camera_id": alert.camera_id,
             "zone_id": alert.zone_id or alert.camera_id,
             "zone_label": alert.meta.camera_label,
             "timestamp": ts,
+            # Deterministic evidence path (clips/<day>/<prototype alert_id>/snapshot.jpg,
+            # relative to outputs/) — lets the dashboard link engine alerts to
+            # their snapshot, clip and full prototype record.
             "frame_ref": alert.snapshot_path,
             "involved_ids": alert.extra.get("involved_ids", [alert.track_id] if alert.track_id >= 0 else []),
             "pipeline_features": pipeline_features,

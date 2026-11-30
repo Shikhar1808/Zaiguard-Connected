@@ -81,7 +81,7 @@ thresholds:
   clip_fps: 5                    # frames saved per second in clip
   clip_pre_s: 3                  # seconds of pre-alert buffer kept per camera
   clip_post_s: 2                 # seconds saved after alert fires
-  clip_format: mp4               # "mp4" (compressed, ~90% smaller) or "jpeg_seq"
+  clip_format: webm              # "webm" (VP8, plays in the dashboard), "mp4" or "jpeg_seq"
   clip_jpeg_quality: 70          # JPEG quality for clip frames (if jpeg_seq)
   snapshot_jpeg_quality: 80      # JPEG quality for alert snapshot image
 
@@ -98,7 +98,16 @@ extensions:
     enabled: false               # true = record dog features to outputs/fl_features.jsonl for FL
     server_url: "localhost:8080"
     node_id: "laptop_01"
-    head_model: "models/fl/canine_threat_head.pt"
+    head_model: "models/fl/canine_threat_head.pt"   # written by the FL server each round
+    use_head: true          # blend the FL model's threat probability into dog_attack confidence
+    head_weight: 0.4        # share of the final confidence taken from the FL model
+  # Event classifiers (see classifiers/registry.py). Enabling violence or
+  # road_accident needs no other change — see docs/ADDING_A_PIPELINE.md.
+  classifiers:
+    unauth_access: {enabled: true}
+    dog_attack:    {enabled: true}
+    violence:      {enabled: false}
+    road_accident: {enabled: false}
 
   classifiers:
     road_accident:

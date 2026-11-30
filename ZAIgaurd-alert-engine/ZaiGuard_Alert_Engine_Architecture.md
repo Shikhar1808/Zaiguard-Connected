@@ -2,7 +2,7 @@
 ## Architecture & Concept Reference Document
 
 **Module Owner:** Alert Generation, Thresholding & Suppression Pipeline
-**Position in System:** Between event classifiers (violence, fire, dog attack, trespassing, accident) and the dashboard
+**Position in System:** Between event classifiers (violence, dog attack, trespassing, accident) and the dashboard
 **Purpose of this document:** Single source of truth for the architecture of this module — what it does, why every component exists, and the underlying concepts behind each technology choice. Intended for personal reference, mentor discussions, interviews, and team integration.
 
 ---
@@ -11,7 +11,7 @@
 
 This module is the **Alert Engine**. It is the decision-making layer that sits between raw model detections and the human operator. It does not do any computer vision, tracking, or classification — all of that is upstream and complete by the time an event reaches this module.
 
-Given a raw detection event from any of the five event-specific classifiers (violence, fire, dog attack, trespassing, road accident), this module must:
+Given a raw detection event from any of the four event-specific classifiers (violence, dog attack, trespassing, road accident), this module must:
 
 1. Decide whether the event is confident enough to act on (**thresholding**, time-aware and zone-aware)
 2. Assemble the event into a complete, self-describing record (**enrichment**)
@@ -28,7 +28,7 @@ Everything downstream of step 5 (dashboard rendering, notifications) and everyth
 
 ```
                     Raw Detection Event
-                    (from any classifier: violence / fire /
+                    (from any classifier: violence /
                      dog_attack / trespassing / accident)
                             │
                             ▼
@@ -100,7 +100,7 @@ effective_threshold = base_threshold(event_type)
                        × zone_risk_multiplier(zone_id)
 ```
 
-**Why per-event-type thresholds:** Different event types have different cost profiles for false negatives vs false positives. A missed fire is catastrophic; a missed instance of someone lingering near a restricted door is low-stakes. So fire gets a low (sensitive) base threshold, trespassing gets a high (selective) one.
+**Why per-event-type thresholds:** Different event types have different cost profiles for false negatives vs false positives. A missed instance of someone lingering near a restricted door is lower-stakes than a missed violent incident. Thresholds reflect those differences, with trespassing more selective to reduce false alerts.
 
 **Why time-aware:** The prior probability of an event changes drastically by hour. A person in a restricted zone at 3 AM is far more likely to be a genuine trespasser than the same detection at 3 PM. Rather than training separate day/night models, a simple multiplier adjusts sensitivity by time.
 
@@ -110,7 +110,6 @@ effective_threshold = base_threshold(event_type)
 
 | Event Type  | Base Threshold | Rationale |
 |-------------|---------------|-----------|
-| Fire        | 0.60          | Miss cost is catastrophic — stay sensitive |
 | Violence    | 0.72          | Physical activity/sports cause false positives |
 | Dog Attack  | 0.68          | Play vs attack is genuinely hard to distinguish |
 | Trespassing | 0.78          | High base rate of legitimate movement |
@@ -128,7 +127,7 @@ effective_threshold = base_threshold(event_type)
 
 ```
 alert_id          UUID   — generated here, deterministic (see Idempotency, §4.10)
-pipeline          str    — "violence" | "fire" | "dog_attack" | "trespassing" | "accident"
+pipeline          str    — "violence" | "dog_attack" | "unauth_access" | "accident"
 raw_confidence    float  — straight from the model
 effective_conf    float  — confidence after threshold computation context
 camera_id         str
@@ -152,7 +151,7 @@ pipeline_features dict   — whatever event-specific features came from upstream
 - Compute `dedup_key = f"{camera_id}:{zone_id}:{event_type}"`
 - On a new event: check Redis for this key.
   - If present → this is a duplicate of an active incident → drop, **unless** the new confidence exceeds the stored confidence by more than a configured jump (e.g. 0.15) — in which case let it through as an *escalation* (this is the hysteresis mechanism, see §4.8).
-  - If absent → set the key with a TTL (event-type-specific, e.g. 45s for violence, 120s for fire) and let the event through.
+  - If absent → set the key with an event-specific TTL (for example, 45 seconds for violence) and let the event through.
 
 **Why Redis specifically:** This check must run for *every single event*, potentially thousands per second across many cameras. Redis lives entirely in RAM — reads/writes take roughly 100 nanoseconds, versus ~100 microseconds for an SSD-backed database — a ~1000x difference. Doing this check in Postgres would mean a write+read on every event, which becomes a bottleneck under load. Redis's native TTL feature (automatic key expiry with zero cleanup code) is exactly the primitive this layer needs.
 
@@ -200,13 +199,12 @@ CREATE INDEX ON suppression_rules (camera_id, event_type);
 3. Query Qdrant's `dismissed_alerts` collection: ANN search for the nearest vector, filtered to `event_type` match and `ttl_expires` not yet passed.
 4. If the cosine similarity of the nearest result exceeds a configurable, per-event-type threshold → suppress.
 
-**Why text embeddings rather than raw numeric feature vectors:** Different event types have completely different feature sets (violence → inter-person distance/velocity; fire → smoke region area/persistence). A fixed-length numeric vector across all event types would require awkward padding and per-type normalization. A natural-language description naturally absorbs any feature set, and a sentence embedding model captures *semantic* similarity regardless of which specific numbers are present.
+**Why text embeddings rather than raw numeric feature vectors:** Different event types have completely different feature sets, such as inter-person distance and velocity for violence. A fixed-length numeric vector across all event types would require awkward padding and per-type normalization. A natural-language description naturally absorbs any feature set, and a sentence embedding model captures *semantic* similarity regardless of which specific numbers are present.
 
 **Why this needs to be a separate layer from 4A, not merged:** They use entirely different storage systems and answer entirely different questions. 4A asks "has an operator drawn an explicit boundary around this exact situation?" 4B asks "does this look like something an operator has seen and dismissed before, even if not identical?" Conflating them would prevent independently tuning each.
 
 | Event Type  | Similarity Threshold | Rationale |
 |-------------|----------------------|-----------|
-| Fire        | 0.95 | Almost never auto-suppress — miss cost too high |
 | Violence    | 0.88 | Suppress recurring patterns like gym sports |
 | Dog Attack  | 0.85 | Repetitive dog behavior in same area is common |
 | Trespassing | 0.90 | Authorized-personnel patterns are fairly specific |
@@ -218,9 +216,10 @@ CREATE INDEX ON suppression_rules (camera_id, event_type);
 
 **What it does:** Assigns every surviving alert a severity tier, which determines dashboard prominence, notification behavior, and whether acknowledgment is required.
 
+The API exposes persisted alerts through `GET /alerts`. Browser requests receive an auto-refreshing HTML feed; callers can request JSON with `?format=json` or plain text with `?format=text`. The default result is the latest 20 rows from `alert_log`, and `limit` controls the number returned. For terminal use, `scripts/show_recent_alerts.py` prints the latest 20 stored alerts.
+
 ```
-CRITICAL  →  Fire (any confidence above threshold)
-              Violence confidence > 0.90
+CRITICAL  →  Violence confidence > 0.90
 
 HIGH      →  Violence confidence 0.72–0.90
               Dog Attack confidence > 0.80
@@ -343,7 +342,7 @@ Every classifier outputs a confidence score, and a **cutoff (threshold)** decide
 
 The **ROC curve** plots true-positive rate vs false-positive rate across all thresholds. The **precision-recall curve** is often more informative for rare events (violence is rare relative to all video frames), because ROC curves can look deceptively good when negatives vastly outnumber positives.
 
-This is *why* the base thresholds differ by event type: each represents a different point on this curve, chosen based on the **cost asymmetry of errors**. Fire's low threshold (0.60) accepts more false alarms to avoid ever missing a real fire (false negatives are catastrophic). Trespassing's high threshold (0.78) accepts missing some borderline cases to avoid constant false alerts from authorized foot traffic (false positives cause alert fatigue). In a fully rigorous setting these cutoffs would be chosen empirically from precision-recall curves on validation data; for this project, reasoned defaults plus dashboard-based operator tuning achieve the same end interactively.
+This is *why* the base thresholds differ by event type: each represents a different point on this curve, chosen based on the **cost asymmetry of errors**. Trespassing's high threshold (0.78) accepts missing some borderline cases to avoid constant false alerts from authorized foot traffic (false positives cause alert fatigue). In a fully rigorous setting these cutoffs would be chosen empirically from precision-recall curves on validation data; for this project, reasoned defaults plus dashboard-based operator tuning achieve the same end interactively.
 
 ---
 
@@ -407,7 +406,7 @@ Your module is a black box that consumes one object type and produces one object
 
 ```python
 class RawDetectionEvent:
-    pipeline: str            # "violence" | "fire" | "dog_attack" | "trespassing" | "accident"
+    pipeline: str            # "violence" | "dog_attack" | "unauth_access" | "accident"
     raw_confidence: float
     camera_id: str
     zone_id: str

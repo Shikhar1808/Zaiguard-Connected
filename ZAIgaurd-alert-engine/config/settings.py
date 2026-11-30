@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     # Qdrant
     # ─────────────────────────────────────────────────────────
     qdrant_host: str = "localhost"
-    qdrant_port: int = 6333
+    qdrant_port: int = 6335            # docker-compose.yml host port
     qdrant_collection_dismissed: str = "dismissed_alerts"
     qdrant_collection_confirmed: str = "confirmed_alerts"
 

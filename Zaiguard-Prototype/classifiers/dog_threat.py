@@ -47,10 +47,13 @@ class DogThreatClassifier(BaseClassifier):
 
     event_type: str = "dog_attack"
 
-    def __init__(self, thresholds: ThresholdConfig, fl_enabled: bool = False) -> None:
+    def __init__(self, thresholds: ThresholdConfig, threat_head: Any = None,
+                 fl_enabled: bool = False) -> None:
         super().__init__()
         self.cfg = thresholds
-        self.fl_enabled = fl_enabled   # extensions.federated.enabled
+        # Federated-learning model (federated/threat_head.py); None = rule-only
+        self.threat_head = threat_head
+        self.fl_enabled = fl_enabled   # extensions.federated.enabled → record FL features
 
         # Configurable thresholds with safe fallbacks
         self.accel_threshold = getattr(thresholds, "dog_attack_accel_threshold", 15.0)
@@ -219,21 +222,27 @@ class DogThreatClassifier(BaseClassifier):
                 "timestamp": packet.timestamp,
             }
 
+            # 8-dim behaviour vector — the FL model's input (see federated/)
+            dog_area_norm = dog.area_px / max(frame_w * frame_h, 1)
+            if overlapping_human:
+                px, py = overlapping_human.centroid
+                dx, dy = dog.centroid[0] - px, dog.centroid[1] - py
+                person_dist_norm = math.hypot(dx, dy) / max(math.hypot(frame_w, frame_h), 1)
+                person_score = overlapping_human.score
+            else:
+                person_dist_norm = 1.0
+                person_score = 0.0
+            motion_energy = max_accel * (1.0 + ar_var * 10.0)
+            fl_features = [
+                float(max_accel), float(ar_var), 1.0 if overlap_detected else 0.0,
+                float(dog_area_norm), float(person_dist_norm), float(dog.score),
+                float(person_score), float(motion_energy),
+            ]
+
             # Buffer telemetry to Federated Learning Bridge
             if self.fl_enabled:
                 try:
                     from federated.fl_bridge import record_threat_event
-                    dog_area_norm = dog.area_px / max(frame_w * frame_h, 1)
-                    if overlapping_human:
-                        px, py = overlapping_human.centroid
-                        dx, dy = dog.centroid[0] - px, dog.centroid[1] - py
-                        person_dist_norm = math.hypot(dx, dy) / max(math.hypot(frame_w, frame_h), 1)
-                        person_score = overlapping_human.score
-                    else:
-                        person_dist_norm = 1.0
-                        person_score = 0.0
-                    motion_energy = max_accel * (1.0 + ar_var * 10.0)
-
                     record_threat_event(
                         max_accel=max_accel,
                         ar_var=ar_var,
@@ -262,6 +271,12 @@ class DogThreatClassifier(BaseClassifier):
             human_score = overlapping_human.score if overlapping_human else 0.8
             base_conf = (dog.score + human_score) / 2.0
             confidence = round(min(1.0, max(0.60, base_conf * (0.4 + (risk_score / 100.0) * 0.6))), 3)
+
+            # Blend in the federated model's threat probability, if loaded
+            fl_prob = None
+            if self.threat_head is not None:
+                blended, fl_prob = self.threat_head.blend(confidence, fl_features)
+                confidence = round(min(1.0, max(0.0, blended)), 3)
 
             # Spatial & Temporal Embeddings
             cx, cy = dog.centroid_norm
@@ -315,6 +330,9 @@ class DogThreatClassifier(BaseClassifier):
                 "person_track_id": overlapping_human.track_id if overlapping_human else None,
                 "overlap": overlap_detected,
             }
+            if fl_prob is not None:
+                extra_data["fl_threat_prob"] = round(fl_prob, 4)
+                extra_data["fl_model_loaded_at"] = self.threat_head.loaded_at
 
             candidate = AlertCandidate(
                 camera_id=cam_id,

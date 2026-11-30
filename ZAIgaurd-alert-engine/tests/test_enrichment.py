@@ -30,7 +30,6 @@ def make_loader() -> ThresholdConfigLoader:
     cache = ThresholdConfigCache()
     cache.thresholds = {
         "violence": (0.72, 45, 0.15),
-        "fire":     (0.60, 120, 0.15),
     }
     cache.time_multipliers = [(8, 18, 1.10), (0, 7, 1.00), (19, 23, 1.00)]
     cache.zone_multipliers = {"default": 1.0}
@@ -133,9 +132,9 @@ class TestConvenienceProperties:
     """
 
     def test_pipeline_property(self):
-        event = make_event(pipeline=Pipeline.FIRE)
+        event = make_event(pipeline=Pipeline.ACCIDENT)
         enriched = run_enrichment(event, make_threshold_result(event))
-        assert enriched.pipeline == Pipeline.FIRE
+        assert enriched.pipeline == Pipeline.ACCIDENT
 
     def test_camera_id_property(self):
         event = make_event(camera_id="CAM_42")
@@ -217,7 +216,7 @@ class TestAlertId:
 
     def test_different_pipeline_produces_different_alert_id(self):
         event_a = make_event(pipeline=Pipeline.VIOLENCE)
-        event_b = make_event(pipeline=Pipeline.FIRE)
+        event_b = make_event(pipeline=Pipeline.ACCIDENT)
         # Need same timestamp/camera for a fair comparison
         enriched_a = run_enrichment(event_a, make_threshold_result(event_a))
         enriched_b = run_enrichment(event_b, make_threshold_result(event_b))

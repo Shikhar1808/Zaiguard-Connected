@@ -84,13 +84,14 @@ POSTGRES_PORT=5433
 REDIS_HOST=localhost
 REDIS_PORT=6381
 QDRANT_HOST=localhost
-QDRANT_PORT=6333
+QDRANT_PORT=6335
 API_KEY=<same value as ALERT_ENGINE_API_KEY on the edge>
 # SITE_UTC_OFFSET_MINUTES=330   # optional; default = this machine's time zone
 ```
+* Create it with `copy .env.example .env` — the example already has these values. The same ports are also the built-in defaults in `config/settings.py`.
 * `API_KEY` protects `POST /events`, `POST /feedback` and `PUT /config/reload`. Leave it empty only for local development.
 * Hour-of-day rules (night sensitivity, suppression windows) use the site clock, not UTC.
-* Note that in `docker-compose.yml`, Postgres is forwarded to local port `5433` and Redis to `6381` to prevent ports colliding with any existing system-wide services.
+* `docker-compose.yml` forwards Postgres to `5433`, Redis to `6381` and Qdrant to `6335`, and names its containers `zaiguard_final_*`, so this stack never collides with other Postgres/Redis/Qdrant services on the machine.
 
 ---
 

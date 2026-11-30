@@ -35,12 +35,13 @@ collections exist. On shutdown: close all connections cleanly.
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
-import structlog
 import secrets
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from qdrant_client import AsyncQdrantClient
 from redis.asyncio import Redis
 from sqlalchemy import text
@@ -49,22 +50,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config.database import (
     async_session_factory,
     close_all_connections,
+    engine as db_engine,
     get_db_session,
     get_qdrant_client,
     get_redis_client,
     health_check,
 )
-from config.logging import setup_logging
 from config.settings import settings
 from config.thresholds import config_loader
+from db.runtime_schema import ensure_runtime_schema
 from feedback.handler import process_feedback, process_outbox_batch
 from layers.suppression.semantic import embedder, ensure_qdrant_collections
 from models.schemas import OperatorFeedback, RawDetectionEvent
 from pipeline import process_event
 
-# Set up structured JSON/Console logger
-setup_logging()
-logger = structlog.get_logger(__name__)
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -103,14 +104,10 @@ async def _outbox_worker_loop() -> None:
 async def lifespan(app: FastAPI):
     logger.info("Alert Engine starting up...")
 
+    await ensure_runtime_schema(db_engine)
+
     await config_loader.ensure_fresh()
     logger.info("Threshold config loaded.")
-
-    # Migration for databases created before alert_log.description existed
-    # (db/init scripts only run on an empty volume).
-    async with async_session_factory() as session:
-        await session.execute(text("ALTER TABLE alert_log ADD COLUMN IF NOT EXISTS description TEXT"))
-        await session.commit()
 
     qdrant = get_qdrant_client()
     await ensure_qdrant_collections(qdrant)
@@ -150,9 +147,6 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
-
-from middleware import StructuredLoggingMiddleware
-app.add_middleware(StructuredLoggingMiddleware)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -287,6 +281,126 @@ async def health():
 
 
 # ─────────────────────────────────────────────────────────────
+# GET /alerts
+# ─────────────────────────────────────────────────────────────
+
+@app.get("/alerts")
+async def get_recent_alerts(
+    request: Request,
+    limit: int = 20,
+    format: str = "auto",
+    session: AsyncSession = Depends(get_db_session),
+):
+    """
+    Returns the most recent alerts generated and stored in alert_log.
+    Supports ?format=html, ?format=text, or ?format=json (and auto-detects browser visits).
+    """
+    result = await session.execute(
+        text("""
+            SELECT alert_id, pipeline, tier, camera_id, zone_id, zone_label,
+                   raw_confidence, effective_conf, timestamp, evidence_frame_ref,
+                   involved_ids, suppression_score
+            FROM alert_log
+            ORDER BY timestamp DESC
+            LIMIT :limit
+        """),
+        {"limit": limit},
+    )
+    rows = result.fetchall()
+    alerts = []
+    for r in rows:
+        mapping = dict(r._mapping)
+        if mapping.get("timestamp") and not mapping["timestamp"].tzinfo:
+            from datetime import timezone
+            mapping["timestamp"] = mapping["timestamp"].replace(tzinfo=timezone.utc)
+        alerts.append(mapping)
+
+    accept = request.headers.get("accept", "")
+    use_html = format == "html" or (format == "auto" and "text/html" in accept)
+    use_text = format == "text"
+
+    if use_text:
+        lines = [
+            f"==========================================================================================",
+            f"                                RECENTLY GENERATED ALERTS ({len(alerts)})                           ",
+            f"==========================================================================================",
+        ]
+        for i, a in enumerate(alerts, 1):
+            lines.append(f"\n[{i}] Alert ID: {a['alert_id']}")
+            lines.append(f"    Pipeline      : {a['pipeline']}")
+            lines.append(f"    Tier          : {a['tier']}")
+            lines.append(f"    Camera        : {a['camera_id']}")
+            lines.append(f"    Zone Label    : {a['zone_label']}")
+            lines.append(f"    Confidence    : raw={a['raw_confidence']:.2f} | effective={a['effective_conf']:.2f}")
+            lines.append(f"    Timestamp     : {a['timestamp']}")
+            lines.append(f"    Suppr. Score  : {a['suppression_score']:.2f}")
+        lines.append(f"\n==========================================================================================")
+        return PlainTextResponse("\n".join(lines))
+
+    if use_html:
+        rows_html = ""
+        tier_colors = {
+            "CRITICAL": "background: rgba(255, 68, 68, 0.2); color: #ff4444; border: 1px solid #ff4444;",
+            "HIGH": "background: rgba(255, 153, 0, 0.2); color: #ff9900; border: 1px solid #ff9900;",
+            "MEDIUM": "background: rgba(255, 221, 0, 0.2); color: #ffdd00; border: 1px solid #ffdd00;",
+            "LOW": "background: rgba(0, 204, 102, 0.2); color: #00cc66; border: 1px solid #00cc66;"
+        }
+        for a in alerts:
+            t_style = tier_colors.get(a["tier"], "background: #333; color: #fff;")
+            ts_str = str(a["timestamp"]).split(".")[0] + " UTC" if a.get("timestamp") else "N/A"
+            rows_html += f"""
+            <tr>
+                <td style="padding: 12px; border-bottom: 1px solid #2a2a2a; font-family: monospace;">{ts_str}</td>
+                <td style="padding: 12px; border-bottom: 1px solid #2a2a2a; font-weight: 600; color: #61dafb;">{a['pipeline']}</td>
+                <td style="padding: 12px; border-bottom: 1px solid #2a2a2a;"><span style="padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 12px; {t_style}">{a['tier']}</span></td>
+                <td style="padding: 12px; border-bottom: 1px solid #2a2a2a;">{a['camera_id']} <span style="color: #888;">({a['zone_label']})</span></td>
+                <td style="padding: 12px; border-bottom: 1px solid #2a2a2a; font-family: monospace;">{a['raw_confidence']:.2f} / {a['effective_conf']:.2f}</td>
+                <td style="padding: 12px; border-bottom: 1px solid #2a2a2a; font-family: monospace; color: #aaa;">{a['alert_id']}</td>
+            </tr>
+            """
+        html_content = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>ZaiGuard Live Alert Feed</title>
+            <meta http-equiv="refresh" content="5">
+            <style>
+                body {{ background: #121212; color: #e0e0e0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 40px; }}
+                .container {{ max-width: 1200px; margin: 0 auto; background: #1e1e1e; padding: 24px; border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.5); border: 1px solid #2d2d2d; }}
+                h1 {{ margin-top: 0; color: #ffffff; display: flex; justify-content: space-between; align-items: center; font-size: 24px; }}
+                .badge {{ font-size: 14px; background: #2d2d2d; padding: 6px 12px; border-radius: 20px; color: #aaa; font-weight: normal; }}
+                table {{ width: 100%; border-collapse: collapse; margin-top: 20px; text-align: left; }}
+                th {{ padding: 12px; border-bottom: 2px solid #3d3d3d; color: #aaa; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }}
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <h1>ZaiGuard Live Alert Engine Feed <span class="badge">Auto-refreshing every 5s | Total: {len(alerts)}</span></h1>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Timestamp</th>
+                            <th>Pipeline</th>
+                            <th>Tier</th>
+                            <th>Camera & Zone</th>
+                            <th>Confidence</th>
+                            <th>Alert ID</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows_html if alerts else '<tr><td colspan="6" style="padding: 24px; text-align: center; color: #777;">No alerts recorded yet. Trigger a detection from Zaiguard-Prototype!</td></tr>'}
+                    </tbody>
+                </table>
+            </div>
+        </body>
+        </html>
+        """
+        return HTMLResponse(content=html_content)
+
+    return {"count": len(alerts), "alerts": alerts}
+
+
+# ─────────────────────────────────────────────────────────────
 # GET /config
 # ─────────────────────────────────────────────────────────────
 
@@ -332,3 +446,4 @@ async def reload_config():
 @app.get("/")
 async def root():
     return {"service": "ZaiGuard Alert Engine", "version": "0.1.0", "docs": "/docs"}
+

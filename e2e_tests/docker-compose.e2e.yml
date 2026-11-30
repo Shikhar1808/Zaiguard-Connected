@@ -1,0 +1,55 @@
+# ZaiGuard end-to-end test infrastructure.
+#
+# Fully isolated from the development stack:
+#   - different container names (zg_e2e_*)
+#   - different host ports (55433 / 56381 / 56333)
+#   - no named volumes: every run starts from an empty database, so the
+#     alert engine's db/init SQL scripts are exercised on a fresh install.
+#
+# Started and torn down by run_all_tests.py. Manual use:
+#   docker compose -p zaiguard_e2e -f e2e_tests/docker-compose.e2e.yml up -d
+#   docker compose -p zaiguard_e2e -f e2e_tests/docker-compose.e2e.yml down -v
+
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg16
+    container_name: zg_e2e_postgres
+    environment:
+      POSTGRES_USER: zaiguard
+      POSTGRES_PASSWORD: zaiguard_dev
+      POSTGRES_DB: zaiguard
+    ports:
+      - "55433:5432"
+    volumes:
+      - ../ZAIgaurd-alert-engine/db/init:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zaiguard -d zaiguard"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: zg_e2e_redis
+    ports:
+      - "56381:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: zg_e2e_qdrant
+    ports:
+      - "56333:6333"
+    tmpfs:
+      - /qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 3 bash -c 'cat < /dev/null > /dev/tcp/localhost/6333' && echo ok || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

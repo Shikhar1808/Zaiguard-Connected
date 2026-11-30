@@ -76,7 +76,8 @@ class CameraReader(threading.Thread):
             self.status_board.set(self.config.camera_id, status)
 
     def _open(self) -> bool:
-        cap, src = resolve_source(self.config.source, self.config.camera_id)
+        cap, src = resolve_source(self.config.source, self.config.camera_id,
+                                  allow_fallback=self.config.allow_fallback)
         if cap is None:
             self._set_status("failed")
             return False

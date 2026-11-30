@@ -55,7 +55,7 @@ CAMERAS = [
     {"camera_id": "CAM_LOADING_05",  "zone_id": "default", "zone_label": "Logistics Dock B"},
 ]
 
-PIPELINES = ["fire", "violence", "dog_attack", "trespassing", "accident"]
+PIPELINES = ["violence", "dog_attack", "unauth_access", "accident"]
 
 
 # Enforce UTF-8 stdout on Windows terminal if possible
@@ -213,7 +213,7 @@ async def mode_burst(client: httpx.AsyncClient) -> None:
 async def mode_escalation(client: httpx.AsyncClient) -> None:
     print_header("LAYER 3 ESCALATION DEMO")
     cam = CAMERAS[2]  # Restricted Area
-    pipe = "trespassing"
+    pipe = "unauth_access"
 
     print(f"Step 1: Person spotted in restricted zone at confidence 0.79.")
     res1 = await send_event(client, pipe, 0.79, cam)
@@ -221,7 +221,7 @@ async def mode_escalation(client: httpx.AsyncClient) -> None:
     print(f"\nWaiting 2 seconds during active incident window...\n")
     await asyncio.sleep(2.0)
 
-    print(f"Step 2: Same camera reports trespassing at confidence 0.80 (delta +0.01 < 0.15).")
+    print(f"Step 2: Same camera reports unauth_access at confidence 0.80 (delta +0.01 < 0.15).")
     print("Expected: Dropped as duplicate.")
     res2 = await send_event(client, pipe, 0.80, cam)
 

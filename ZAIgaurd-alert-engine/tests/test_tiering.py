@@ -37,19 +37,17 @@ def make_loader() -> ThresholdConfigLoader:
     loader = ThresholdConfigLoader()
     cache = ThresholdConfigCache()
     cache.thresholds = {
-        "fire":        (0.60, 120, 0.15),
         "violence":    (0.72,  45, 0.15),
         "dog_attack":  (0.68,  45, 0.15),
-        "trespassing": (0.78,  60, 0.15),
+        "unauth_access": (0.78,  60, 0.15),
         "accident":    (0.70,  60, 0.15),
     }
     cache.time_multipliers = []
     cache.zone_multipliers = {}
     cache.tier_rules = {
-        "fire":        [(0.60, "CRITICAL")],
         "violence":    [(0.90, "CRITICAL"), (0.72, "HIGH")],
         "dog_attack":  [(0.80, "HIGH"),     (0.68, "MEDIUM")],
-        "trespassing": [(0.78, "MEDIUM")],
+        "unauth_access": [(0.78, "MEDIUM")],
         "accident":    [(0.80, "HIGH"),     (0.70, "MEDIUM")],
     }
     cache.similarity_thresholds = {}
@@ -95,39 +93,12 @@ class TestTierResult:
             result.tier = AlertTier.LOW  # type: ignore
 
     def test_fields_accessible(self):
-        result = TierResult(tier=AlertTier.CRITICAL, pipeline="fire")
+        result = TierResult(tier=AlertTier.CRITICAL, pipeline="accident")
         assert result.tier == AlertTier.CRITICAL
-        assert result.pipeline == "fire"
+        assert result.pipeline == "accident"
 
 
 # ─────────────────────────────────────────────────────────────
-# Fire — always CRITICAL above base threshold
-# ─────────────────────────────────────────────────────────────
-
-class TestFireTiering:
-
-    @pytest.mark.asyncio
-    async def test_fire_at_base_threshold_is_critical(self):
-        loader = make_loader()
-        event = make_event(pipeline=Pipeline.FIRE, confidence=0.60)
-        result = await run_tiering(event, loader)
-        assert result.tier == AlertTier.CRITICAL
-
-    @pytest.mark.asyncio
-    async def test_fire_at_high_confidence_is_critical(self):
-        loader = make_loader()
-        event = make_event(pipeline=Pipeline.FIRE, confidence=0.99)
-        result = await run_tiering(event, loader)
-        assert result.tier == AlertTier.CRITICAL
-
-    @pytest.mark.asyncio
-    async def test_fire_pipeline_echoed_in_result(self):
-        loader = make_loader()
-        event = make_event(pipeline=Pipeline.FIRE, confidence=0.80)
-        result = await run_tiering(event, loader)
-        assert result.pipeline == "fire"
-
-
 # ─────────────────────────────────────────────────────────────
 # Violence — CRITICAL ≥0.90, HIGH ≥0.72
 # ─────────────────────────────────────────────────────────────
@@ -209,7 +180,7 @@ class TestTrespassingTiering:
     async def test_trespassing_always_medium(self):
         loader = make_loader()
         for conf in [0.78, 0.85, 0.95, 1.0]:
-            event = make_event(pipeline=Pipeline.TRESPASSING, confidence=conf)
+            event = make_event(pipeline=Pipeline.UNAUTH_ACCESS, confidence=conf)
             result = await run_tiering(event, loader)
             assert result.tier == AlertTier.MEDIUM, (
                 f"Expected MEDIUM at confidence {conf}, got {result.tier}"
@@ -344,24 +315,14 @@ class TestTieringToDashboardAlertIntegration:
         assert alert.pipeline == Pipeline.VIOLENCE
 
     @pytest.mark.asyncio
-    async def test_full_flow_fire_always_critical(self):
-        loader = make_loader()
-        event = make_event(pipeline=Pipeline.FIRE, confidence=0.62)
-
-        tier_result = await run_tiering(event, loader)
-        alert = build_dashboard_alert(event, tier_result.tier)
-
-        assert alert.tier == AlertTier.CRITICAL
-
     @pytest.mark.asyncio
     async def test_full_flow_all_pipelines_produce_valid_alert(self):
         """Every pipeline produces a valid DashboardAlert — no crashes."""
         loader = make_loader()
         confidences = {
-            Pipeline.FIRE:        0.75,
             Pipeline.VIOLENCE:    0.80,
             Pipeline.DOG_ATTACK:  0.72,
-            Pipeline.TRESPASSING: 0.82,
+            Pipeline.UNAUTH_ACCESS: 0.82,
             Pipeline.ACCIDENT:    0.75,
         }
         for pipeline, conf in confidences.items():

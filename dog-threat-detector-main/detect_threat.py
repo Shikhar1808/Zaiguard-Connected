@@ -96,25 +96,28 @@ class DogTracker:
 def send_alert_engine_event(url: str, camera_id: str, dog_id: int, person_id: int | None, risk_score: int, conf: float) -> None:
     """Non-blocking attempt to send event to ZaiGuard Alert Engine."""
     try:
+        # Track IDs come from YOLO as numpy ints, which json cannot serialize
+        dog_id = int(dog_id)
+        person_id = int(person_id) if person_id is not None else None
         payload = {
             "pipeline": "dog_attack",
-            "raw_confidence": conf,
+            "raw_confidence": float(conf),
             "camera_id": camera_id,
             "zone_id": camera_id,
             "zone_label": "Dog Detection Feed",
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "frame_ref": None,
-            "involved_ids": [dog_id] + ([person_id] if person_id else []),
+            "involved_ids": [dog_id] + ([person_id] if person_id is not None else []),
             "pipeline_features": {
                 "severity": "critical" if risk_score >= 75 else "high",
-                "risk_score": risk_score,
+                "risk_score": int(risk_score),
                 "dog_track_id": dog_id,
                 "person_track_id": person_id,
             }
         }
         requests.post(url, json=payload, timeout=1.0)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[alert-engine] send failed: {exc}")
 
 
 def main():

@@ -35,16 +35,14 @@ from models.schemas import AlertEvent, Pipeline, RawDetectionEvent
 
 def make_loader(
     violence_ttl: int = 45,
-    fire_ttl: int = 120,
     escalation_delta: float = 0.15,
 ) -> ThresholdConfigLoader:
     loader = ThresholdConfigLoader()
     cache = ThresholdConfigCache()
     cache.thresholds = {
-        "fire":        (0.60, fire_ttl,     escalation_delta),
         "violence":    (0.72, violence_ttl, escalation_delta),
         "dog_attack":  (0.68, 45,           escalation_delta),
-        "trespassing": (0.78, 60,           escalation_delta),
+        "unauth_access": (0.78, 60,           escalation_delta),
         "accident":    (0.70, 60,           escalation_delta),
     }
     cache.time_multipliers = []
@@ -121,7 +119,7 @@ class TestBuildDedupKey:
 
     def test_different_pipelines_produce_different_keys(self):
         e1 = make_alert_event(pipeline=Pipeline.VIOLENCE)
-        e2 = make_alert_event(pipeline=Pipeline.FIRE)
+        e2 = make_alert_event(pipeline=Pipeline.ACCIDENT)
         assert build_dedup_key(e1) != build_dedup_key(e2)
 
     def test_same_inputs_same_key(self):
@@ -182,14 +180,6 @@ class TestNewIncident:
         assert 43 <= ttl <= 45
 
     @pytest.mark.asyncio
-    async def test_ttl_is_set_correctly_for_fire(self, redis, loader):
-        """Fire TTL is 120s — longer because fires don't resolve quickly."""
-        event = make_alert_event(pipeline=Pipeline.FIRE, confidence=0.75)
-        result = await run_dedup(event, redis, loader)
-
-        ttl = await redis.ttl(result.dedup_key)
-        assert 118 <= ttl <= 120
-
     @pytest.mark.asyncio
     async def test_dedup_key_in_result(self, redis, loader):
         event = make_alert_event(camera_id="CAM_07", zone_id="gym_east")
@@ -425,14 +415,13 @@ class TestIsolation:
     @pytest.mark.asyncio
     async def test_different_pipelines_independent(self, redis, loader):
         """
-        Violence and fire from the same camera are separate events —
-        a violence alert should not suppress a fire alert.
+        Different pipelines from the same camera are separate events.
         """
         violence = make_alert_event(pipeline=Pipeline.VIOLENCE)
-        fire = make_alert_event(pipeline=Pipeline.FIRE, confidence=0.75)
+        accident = make_alert_event(pipeline=Pipeline.ACCIDENT, confidence=0.75)
 
         await run_dedup(violence, redis, loader)
-        result = await run_dedup(fire, redis, loader)
+        result = await run_dedup(accident, redis, loader)
         assert result.is_duplicate is False
 
     @pytest.mark.asyncio

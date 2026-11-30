@@ -159,7 +159,7 @@ class TestFullPassThrough:
         from sqlalchemy import text
 
         raw = make_event(
-            pipeline=Pipeline.FIRE,
+            pipeline=Pipeline.ACCIDENT,
             confidence=0.80,
             camera_id="CAM_PIPE_TEST_LOG_01",
         )
@@ -178,8 +178,8 @@ class TestFullPassThrough:
                 row = result.fetchone()
 
             assert row is not None
-            assert row[0] == "fire"
-            assert row[1] == "CRITICAL"
+            assert row[0] == "accident"
+            assert row[1] == "HIGH"
         finally:
             if alert:
                 await cleanup_alert_log(alert.alert_id)
@@ -253,7 +253,7 @@ class TestLayer1Drop:
     ):
         """0.30 is below every pipeline's base threshold -> dropped at Layer 1."""
         raw = make_event(
-            pipeline=Pipeline.TRESPASSING,
+            pipeline=Pipeline.UNAUTH_ACCESS,
             confidence=0.30,
             camera_id="CAM_PIPE_TEST_L1_DROP",
         )

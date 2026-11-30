@@ -45,7 +45,7 @@ from config.settings import settings
 # is the bottleneck — premature pool tuning is a common time-sink.
 engine: AsyncEngine = create_async_engine(
     settings.database_url,
-    echo=False,
+    echo=False,  # set True to see every SQL statement in the logs
     pool_size=10,
     max_overflow=20,
     pool_pre_ping=True,   # detects stale connections before using them

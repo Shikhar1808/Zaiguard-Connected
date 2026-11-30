@@ -234,7 +234,17 @@ async def _write_dismiss_transaction(
         },
     )
 
-    # Both inserts commit together — this is the atomic guarantee
+    # 3. Record the operator decision on the alert itself (mirrors confirm)
+    await session.execute(
+        text("""
+            UPDATE alert_log
+            SET operator_action = 'dismissed', action_at = :action_at
+            WHERE alert_id = :alert_id
+        """),
+        {"alert_id": alert.alert_id, "action_at": datetime.now(timezone.utc)},
+    )
+
+    # All writes commit together — this is the atomic guarantee
     await session.commit()
     return rule_id
 

@@ -80,7 +80,7 @@ class TestRawDetectionEvent:
     def test_confidence_below_zero_rejected(self):
         with pytest.raises(ValidationError) as exc_info:
             RawDetectionEvent(
-                pipeline=Pipeline.FIRE,
+                pipeline=Pipeline.ACCIDENT,
                 raw_confidence=-0.1,
                 camera_id="CAM_01",
             )
@@ -89,7 +89,7 @@ class TestRawDetectionEvent:
     def test_confidence_above_one_rejected(self):
         with pytest.raises(ValidationError):
             RawDetectionEvent(
-                pipeline=Pipeline.FIRE,
+                pipeline=Pipeline.ACCIDENT,
                 raw_confidence=1.01,
                 camera_id="CAM_01",
             )
@@ -98,7 +98,7 @@ class TestRawDetectionEvent:
         """0.0 and 1.0 are valid confidence values."""
         for conf in [0.0, 1.0]:
             event = RawDetectionEvent(
-                pipeline=Pipeline.TRESPASSING,
+                pipeline=Pipeline.UNAUTH_ACCESS,
                 raw_confidence=conf,
                 camera_id="CAM_05",
             )
@@ -330,7 +330,7 @@ class TestBuildAlertId:
     def test_different_pipeline_produces_different_id(self):
         ts = datetime(2026, 6, 8, 17, 0, 0, tzinfo=timezone.utc)
         id1 = build_alert_id("CAM_07", ts, Pipeline.VIOLENCE)
-        id2 = build_alert_id("CAM_07", ts, Pipeline.FIRE)
+        id2 = build_alert_id("CAM_07", ts, Pipeline.ACCIDENT)
         assert id1 != id2
 
     def test_id_is_32_hex_chars(self):

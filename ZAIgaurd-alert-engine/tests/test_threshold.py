@@ -36,10 +36,9 @@ def make_populated_loader() -> ThresholdConfigLoader:
     cache = ThresholdConfigCache()
 
     cache.thresholds = {
-        "fire":        (0.60, 120, 0.15),
         "violence":    (0.72, 45, 0.15),
         "dog_attack":  (0.68, 45, 0.15),
-        "trespassing": (0.78, 60, 0.15),
+        "unauth_access": (0.78, 60, 0.15),
         "accident":    (0.70, 60, 0.15),
     }
 
@@ -61,18 +60,16 @@ def make_populated_loader() -> ThresholdConfigLoader:
     }
 
     cache.tier_rules = {
-        "fire": [(0.60, "CRITICAL")],
         "violence": [(0.90, "CRITICAL"), (0.72, "HIGH")],
         "dog_attack": [(0.80, "HIGH"), (0.68, "MEDIUM")],
-        "trespassing": [(0.78, "MEDIUM")],
+        "unauth_access": [(0.78, "MEDIUM")],
         "accident": [(0.80, "HIGH"), (0.70, "MEDIUM")],
     }
 
     cache.similarity_thresholds = {
-        "fire": 0.95,
         "violence": 0.88,
         "dog_attack": 0.85,
-        "trespassing": 0.90,
+        "unauth_access": 0.90,
         "accident": 0.93,
     }
 
@@ -91,7 +88,7 @@ class TestUnloadedConfig:
     def test_accessing_unloaded_config_raises(self):
         loader = ThresholdConfigLoader()
         with pytest.raises(ConfigNotLoadedError):
-            loader.get_base_threshold("fire")
+            loader.get_base_threshold("explosions")
 
     def test_is_stale_true_before_first_load(self):
         loader = ThresholdConfigLoader()
@@ -168,17 +165,6 @@ class TestEffectiveThreshold:
         result = loader.get_effective_threshold("violence", hour=10, zone_id="public_high")
         assert result == pytest.approx(0.72 * 1.10 * 1.15)
 
-    def test_fire_at_night_in_restricted_zone(self):
-        """
-        0.60 (base) x 0.85 (nighttime) x 0.85 (restricted_high)
-        = 0.4335
-        Lower threshold = MORE sensitive — exactly right for the
-        highest-stakes event type at the highest-risk time/place.
-        """
-        loader = make_populated_loader()
-        result = loader.get_effective_threshold("fire", hour=2, zone_id="restricted_high")
-        assert result == pytest.approx(0.60 * 0.85 * 0.85)
-
     def test_unknown_pipeline_raises_keyerror(self):
         loader = make_populated_loader()
         with pytest.raises(KeyError):
@@ -187,7 +173,7 @@ class TestEffectiveThreshold:
     def test_default_zone_is_neutral(self):
         """default zone has risk_multiplier 1.0 — should equal base x time only."""
         loader = make_populated_loader()
-        result = loader.get_effective_threshold("trespassing", hour=12, zone_id="default")
+        result = loader.get_effective_threshold("unauth_access", hour=12, zone_id="default")
         expected_time_mult = loader.get_time_multiplier(12)
         assert result == pytest.approx(0.78 * expected_time_mult * 1.0)
 
@@ -197,11 +183,6 @@ class TestEffectiveThreshold:
 # ─────────────────────────────────────────────────────────────
 
 class TestTierAssignment:
-
-    def test_fire_always_critical(self):
-        loader = make_populated_loader()
-        assert loader.get_tier("fire", 0.61) == "CRITICAL"
-        assert loader.get_tier("fire", 0.99) == "CRITICAL"
 
     def test_violence_high_vs_critical_boundary(self):
         loader = make_populated_loader()
@@ -221,8 +202,8 @@ class TestTierAssignment:
 
     def test_trespassing_always_medium(self):
         loader = make_populated_loader()
-        assert loader.get_tier("trespassing", 0.78) == "MEDIUM"
-        assert loader.get_tier("trespassing", 0.99) == "MEDIUM"
+        assert loader.get_tier("unauth_access", 0.78) == "MEDIUM"
+        assert loader.get_tier("unauth_access", 0.99) == "MEDIUM"
 
     def test_confidence_below_all_rules_falls_back_to_low(self):
         """
@@ -248,7 +229,7 @@ class TestSimilarityThreshold:
 
     def test_known_pipeline(self):
         loader = make_populated_loader()
-        assert loader.get_similarity_threshold("fire") == 0.95
+        assert loader.get_similarity_threshold("accident") == 0.93
         assert loader.get_similarity_threshold("violence") == 0.88
 
     def test_unknown_pipeline_defaults_conservative(self):

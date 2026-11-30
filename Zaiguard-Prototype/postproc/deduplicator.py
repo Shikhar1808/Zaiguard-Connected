@@ -17,13 +17,15 @@ import threading
 import time
 import uuid
 from collections import defaultdict
-from pathlib import Path
-
-import cv2
 
 from core.config_loader import ThresholdConfig
 from core.logger import log
 from core.packets import AlertCandidate, ConfirmedAlert
+from postproc.evidence import evidence_paths
+
+# Config key prefix per event type (thresholds.yaml). Any event type not listed
+# uses its own name, e.g. violence_min_confidence / violence_global_cooldown_s.
+_CONFIG_PREFIX = {"unauth_access": "unauth", "road_accident": "accident"}
 
 
 class Deduplicator(threading.Thread):
@@ -36,27 +38,29 @@ class Deduplicator(threading.Thread):
         output_dir: str = "outputs",
         save_clips: bool = True,
         preview_alert_queue: queue.Queue | None = None,  # → PreviewRenderer
+        evidence_queue: queue.Queue | None = None,       # → EvidenceRecorder
     ) -> None:
         super().__init__(name="deduplicator", daemon=True)
         self.in_queue            = in_queue
         self.out_queue           = out_queue
         self.preview_alert_queue = preview_alert_queue
+        self.evidence_queue      = evidence_queue
         self.stop_event          = stop_event
         self.cfg                 = thresholds
         self.save_clips          = save_clips
-        self._clip_dir           = Path(output_dir) / "clips"
 
         # (event_type, camera_id) → last confirmed timestamp
         self._last_global: dict[tuple, float] = defaultdict(float)
 
-    # event_type → ThresholdConfig field prefix
-    _PREFIX = {"unauth_access": "unauth", "road_accident": "accident", "dog_attack": "dog_attack", "violence": "violence"}
+    def _setting(self, event_type: str, name: str, default: float) -> float:
+        prefix = _CONFIG_PREFIX.get(event_type, event_type)
+        return float(getattr(self.cfg, f"{prefix}_{name}", default))
 
     def _min_conf(self, event_type: str) -> float:
-        return getattr(self.cfg, f"{self._PREFIX.get(event_type, 'unauth')}_min_confidence")
+        return self._setting(event_type, "min_confidence", 0.50)
 
     def _global_cooldown(self, event_type: str) -> float:
-        return getattr(self.cfg, f"{self._PREFIX.get(event_type, 'unauth')}_global_cooldown_s")
+        return self._setting(event_type, "global_cooldown_s", 15.0)
 
     def _global_key(self, c: AlertCandidate) -> tuple:
         return (c.event_type, c.camera_id)
@@ -67,25 +71,6 @@ class Deduplicator(threading.Thread):
 
     def _touch(self, c: AlertCandidate) -> None:
         self._last_global[self._global_key(c)] = time.time()
-
-    def _save_snapshot(self, c: AlertCandidate, alert_id: str) -> str | None:
-        frame = c._frame
-        if frame is None:
-            return None
-        try:
-            img = frame.copy()
-            x1, y1, x2, y2 = c.meta.bbox
-            cv2.rectangle(img, (x1, y1), (max(x1, x2 - 1), max(y1, y2 - 1)), (30, 30, 220), 2)
-            cv2.putText(img, f"{c.event_type} {c.confidence:.2f} {c.meta.wall_time}",
-                        (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (30, 30, 220), 2, cv2.LINE_AA)
-            day_dir = self._clip_dir / time.strftime("%Y-%m-%d", time.localtime(c.timestamp))
-            day_dir.mkdir(parents=True, exist_ok=True)   # date folder → StorageCleanup removes it
-            path = day_dir / f"{alert_id[:8]}.jpg"
-            cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, self.cfg.snapshot_jpeg_quality])
-            return str(path)
-        except Exception as exc:
-            log.warning("Snapshot save failed: {}", exc)
-            return None
 
     def run(self) -> None:
         log.info("Deduplicator started")
@@ -110,6 +95,14 @@ class Deduplicator(threading.Thread):
             self._touch(c)
             alert_id = str(uuid.uuid4())
 
+            # Evidence paths are fixed now (relative to the output dir) so the
+            # JSON record and the alert engine can reference them before the
+            # EvidenceRecorder finishes writing the clip (post-roll).
+            snapshot_path = clip_path = None
+            if self.save_clips:
+                snapshot_path, clip_path = evidence_paths(
+                    alert_id, c.timestamp, getattr(self.cfg, "clip_format", "webm"))
+
             confirmed = ConfirmedAlert(
                 alert_id=alert_id,
                 camera_id=c.camera_id,
@@ -121,8 +114,8 @@ class Deduplicator(threading.Thread):
                 track_id=c.track_id,
                 confidence=c.confidence,
                 zone_id=c.zone_id,
-                clip_path=None,       # clips are written later by PreviewRenderer
-                snapshot_path=self._save_snapshot(c, alert_id) if self.save_clips else None,
+                clip_path=clip_path,          # written by EvidenceRecorder
+                snapshot_path=snapshot_path,  # written by EvidenceRecorder
                 embeddings=c.embeddings,
                 meta=c.meta,
                 extra=c.extra,
@@ -141,11 +134,12 @@ class Deduplicator(threading.Thread):
             except queue.Full:
                 log.debug("confirmed_alerts full — dropped")
 
-            # Push to preview renderer (flash + clip save)
-            if self.preview_alert_queue is not None:
-                try:
-                    self.preview_alert_queue.put_nowait(confirmed)
-                except queue.Full:
-                    pass
+            # Push to evidence recorder (snapshot + clip) and preview (flash)
+            for q in (self.evidence_queue, self.preview_alert_queue):
+                if q is not None:
+                    try:
+                        q.put_nowait(confirmed)
+                    except queue.Full:
+                        pass
 
         log.info("Deduplicator stopped")
