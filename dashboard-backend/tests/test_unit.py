@@ -81,6 +81,12 @@ def test_prototype_config_env_expansion_and_flags(tmp_path, monkeypatch):
     assert p.status()["running"] is False                       # no status file
 
 
+def test_engine_client_sends_api_key_only_when_set():
+    from app.engine_client import EngineClient
+    assert EngineClient(Settings(engine_api_key="k1"))._http.headers["X-API-Key"] == "k1"
+    assert "X-API-Key" not in EngineClient(Settings(engine_api_key=""))._http.headers
+
+
 def test_time_range_presets_and_validation():
     tr = time_range("7d", None, None)
     assert tr.span == timedelta(days=7) and tr.bucket() == timedelta(hours=6)

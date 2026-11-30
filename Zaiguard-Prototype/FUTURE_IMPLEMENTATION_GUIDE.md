@@ -149,12 +149,20 @@ cameras:
    `thresholds.yaml` and `pipeline.py`.
 5. Tests: routing, typo rejected, unauth-without-schedule fires, no `detect` = all.
 
-### 0.6 Testing safety note
+### 0.6 Issues from the pre-`main` evaluation (30 Nov 2026)
+
+Tracked in `remainingShikhar.md` section **E** (E1–E10) with evidence and fixes.
+Most urgent for a demo: **E1** (Settings save fails on duplicate `tier_config`
+rows — fix A1 first) and **E4** (CPU saturation — do §0.1 + §0.2).
+
+### 0.7 Testing safety note
 
 `StorageCleanup` deletes `outputs/clips|alerts/<date>` folders older than
 `retention_days` (30) **at every startup**, with `shutil.rmtree` (no Recycle
 Bin). A test run on 30 Nov removed 108 files from Jul/Aug that way. For test runs
 set `retention_days: 0` in the test config, or back up `outputs/` first.
+Also: the FL simulation test overwrites `models/fl/canine_threat_head.pt`, and
+the engine tests wipe the dev Qdrant `dismissed_alerts` collection (tracker E3).
 
 ---
 

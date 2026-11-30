@@ -11,9 +11,9 @@ import { CONTACT_EMAIL, TEAM } from "@/content/team";
 
 const STEPS = [
   { id: "detect", nav: "Detect", icon: <Cctv size={30} />, title: "Edge vision",
-    text: "Each camera is read by an edge node that runs a YOLO detector and ByteTrack, so every person and dog keeps a stable identity across frames." },
+    text: "Each camera is read by an edge node that runs a YOLO detector and ByteTrack, so every person, dog and vehicle keeps a stable identity across frames." },
   { id: "detect-2", nav: "Detect", icon: <ScanEye size={30} />, title: "Behaviour classifiers",
-    text: "Classifiers watch tracks over time: access outside allowed hours, a dog lunging at a person — with violence and road-accident detectors ready to plug in." },
+    text: "Classifiers watch tracks over time: access outside allowed hours, a dog lunging at a person, and fights between people from pose skeletons. A road-accident model that names the crash type is integrated and waits for a crash trigger." },
   { id: "filter", nav: "Filter", icon: <Gauge size={30} />, title: "Five-layer alert engine",
     text: "Sensitivity gate, de-duplication, operator rules and semantic similarity strip noise before anything reaches a person; what survives is tiered by severity." },
   { id: "decide", nav: "Decide", icon: <LayoutDashboard size={30} />, title: "Operator dashboard",

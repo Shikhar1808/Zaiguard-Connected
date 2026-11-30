@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     postgres_db: str = "zaiguard"
 
     engine_url: str = "http://127.0.0.1:8000"
+    engine_api_key: str = ""        # = API_KEY in ZAIgaurd-alert-engine/.env (sent as X-API-Key)
     prototype_dir: Path = REPO_ROOT / "Zaiguard-Prototype"
 
     admin_username: str = "admin"

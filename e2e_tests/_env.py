@@ -58,6 +58,7 @@ ENGINE_ENV = {
     "QDRANT_HOST": "127.0.0.1",
     "QDRANT_PORT": str(QDRANT_PORT),
     "CONFIG_CACHE_TTL_SECONDS": "60",
+    "API_KEY": "",   # isolated stack runs without auth (env beats the engine's .env)
     "PYTHONIOENCODING": "utf-8",
 }
 

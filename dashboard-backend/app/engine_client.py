@@ -17,7 +17,9 @@ class EngineError(Exception):
 
 class EngineClient:
     def __init__(self, s: Settings) -> None:
-        self._http = httpx.AsyncClient(base_url=s.engine_url.rstrip("/"), timeout=10.0)
+        # The engine rejects POST /feedback and PUT /config/reload without the key.
+        headers = {"X-API-Key": s.engine_api_key} if s.engine_api_key else {}
+        self._http = httpx.AsyncClient(base_url=s.engine_url.rstrip("/"), timeout=10.0, headers=headers)
 
     async def close(self) -> None:
         await self._http.aclose()

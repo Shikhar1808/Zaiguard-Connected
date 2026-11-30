@@ -4,8 +4,7 @@ Pipeline registry — how each anomaly type is presented in the dashboard.
 The set of pipelines is DATA-driven: anything the alert engine has config for
 (threshold_config) or has produced alerts for shows up automatically. This
 table only adds presentation (label, icon, accent). A pipeline that is not
-listed still works everywhere with a generic label and icon — adding
-violence or a road-accident pipeline needs no dashboard change at all.
+listed still works everywhere with a generic label and icon.
 
 `prototype_event` is the prototype's classifier name when it differs from the
 engine's pipeline name (Zaiguard-Prototype/classifiers/registry.py).
@@ -35,7 +34,7 @@ PIPELINES: dict[str, dict] = {
         "short": "Violence",
         "icon": "violence",
         "accent": "brown",
-        "description": "Aggressive physical interaction between people.",
+        "description": "Fighting between people: pose skeletons → motion/interaction features → GRU over 32 frames.",
         "prototype_event": "violence",
     },
     "accident": {
@@ -43,7 +42,7 @@ PIPELINES: dict[str, dict] = {
         "short": "Accident",
         "icon": "accident",
         "accent": "slate",
-        "description": "A vehicle collision or crash.",
+        "description": "Crash type (sideswipe, rear-end, single, head-on, T-bone). Off until a crash trigger is added.",
         "prototype_event": "road_accident",
     },
 }

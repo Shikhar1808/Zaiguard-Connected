@@ -72,6 +72,56 @@ N1 → N4 → N2 → N5 → N3 (N4 is small and makes N1's numbers meaningful). 
 
 ---
 
+## E. Found in the pre-`main` evaluation (30 Nov 2026, after the dashboard merge)
+
+Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need the e2e stack), FL 6 ✅, frontend vitest 36 ✅ + `tsc` + `next build` ✅, Playwright 24/31. Live chain prototype → engine → dashboard works (violence + unauth alerts, snapshots/clips served, WebSocket push in 0.45 s, confirm/dismiss with the key).
+**Fixed before merging:** the e2e harness now runs the engine without a key (`e2e_tests/_env.py`), and an engine 401/403 no longer logs the operator out (`dashboard-backend/app/routers/alerts.py` → 502 "check ENGINE_API_KEY").
+
+### E1. Settings "Save & apply" half-applies and fails — 🔴 High (demo-visible)
+- **What:** Duplicate `tier_config` rows (see A1) make the tiers PUT fail with 422, after thresholds and similarity were already saved and the engine reloaded. The UI shows no success, but the threshold change is live.
+- **Where:** `ZAIgaurd-alert-engine/db/init/schemas.sql` / `seed.sql` (no unique key), `dashboard-frontend/src/app/(app)/settings/page.tsx` (3 sequential PUTs).
+- **Done when:** A1 is fixed (unique `(pipeline, min_confidence)`, seed `ON CONFLICT DO NOTHING`, duplicates removed), and the page saves in one request (or reports partial failure).
+
+### E2. "Saved · engine reloaded" shown even when the reload failed — 🟠 Low
+- **Where:** `settings/page.tsx` (`Saved`), `dashboard-backend/app/routers/config.py` `_reload` returns 200 with `engine_reloaded: false`.
+- **Done when:** the UI shows a warning when `engine_reloaded` is false.
+
+### E3. Test runs touch real data — 🟡 Medium
+- **What:** (a) `FL-Project/tests/test_multi_client_simulation.py` starts a real FL server that overwrites `Zaiguard-Prototype/models/fl/canine_threat_head.pt` (happened on 30 Nov — previous model lost). (b) The engine test suite deletes the dev Qdrant `dismissed_alerts` collection and leaves `event_log`/`outbox` rows (`CAM_TEST_*`). (c) Prototype `StorageCleanup` deletes old `outputs/` dated folders at startup (see guide §0.6).
+- **Done when:** the FL test exports to `tmp_path`; engine tests use the e2e ports or a separate DB/collection; test configs set `retention_days: 0`.
+
+### E4. Prototype saturates the CPU — 🟡 Medium (see N1/N4)
+- **Measured:** 1 camera (438×484, 30 fps) → 13.2 of 16 cores, 632 MB, 103 threads; live fps 2.8–10 vs cap 25; video plays at 0.44× real time; violence worker dropped 301 frames in 12 min.
+- **Done when:** N1 (GPU) and N4 (session thread limits: `intra_op_num_threads` 2–4, `inter_op_num_threads` 1) are done and re-measured.
+
+### E5. Evidence clips shorter than configured — 🟠 Low/Medium
+- **Measured:** 21 clips of 8–18 frames (1.6–3.6 s) vs configured 3 s pre + 2 s post. Likely cause (unverified): pipeline lags capture time, so the buffer covers less wall-time. Recheck after E4.
+- **Where:** `Zaiguard-Prototype/postproc/evidence.py` (`_save_clip`).
+
+### E6. File cameras show "failed" at every loop — 🟠 Low
+- **What:** At end of file the reader logs "Read failed — reconnecting", sets `failed`, waits 5 s. The dashboard briefly shows the camera as failed.
+- **Where:** `Zaiguard-Prototype/ingestion/rtsp_reader.py` (~L111). **Fix:** rewind file sources (`CAP_PROP_POS_FRAMES = 0`) without changing status.
+
+### E7. Violence thresholds and labels disagree across components — 🟠 Low
+- **What:** prototype sends violence from p ≥ 0.50, engine threshold is 0.72 → 7 of 14 events dropped at Layer 1. Prototype `severity=medium` shows next to engine tier `HIGH`. Violence alerts report `scene.person_count=0` while firing.
+- **Fix:** align `violence_min_confidence` with the engine threshold (or lower the engine's) once tuned on our footage; compute severity in one place.
+
+### E8. `zone_label` differs by classifier for the same camera — 🟠 Low
+- **What:** unauth uses the schedule label (`unauth_access.py:302`), violence the camera label (`violence.py`), dog_attack the raw camera id (`dog_threat.py:317`).
+- **Fix:** one helper: camera label from `cameras.yaml`, falling back to the id.
+
+### E9. Dismissals create duplicate rules; rule hour may surprise — 🟠 Low
+- **What:** each dismiss of the same alert adds an identical 24 h rule; the rule covers the alert's local hour only (e.g. 12–12), so dismissing at 13:01 doesn't cover "now". By design, but worth a UI hint.
+- **Fix:** skip creating a rule identical to an active one; show the covered hour in the dismiss dialog.
+
+### E10. Smaller inconsistencies — ⚪
+- Prototype `ts_iso` has no timezone offset (engine stores UTC); violence `timestamp` is the window start (~5 s before `wall_time`).
+- `docker-compose.yml` now uses `zaiguard_final_*` containers and Qdrant 6335, while older local setups run `zaiguard_*` on 6333 — `compose up` next to the old stack clashes on 5433/6381. Pick one and update `.env` files.
+- `next build` warns about a second lockfile above the repo.
+- `dashboard-backend/README.md` doesn't mention `ENGINE_API_KEY` (it's in `.env.example`).
+
+---
+
 ## ✅ Done (for reference)
 
 | Area | Component | Notes |

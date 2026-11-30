@@ -143,6 +143,8 @@ export default function AlertDetailPage() {
                     <Row k="People / tracks in scene" v={meta.scene ? `${meta.scene.person_count} / ${meta.scene.track_count}` : "—"} />
                     {extra.risk_score != null && <Row k="Dog risk score" v={`${extra.risk_score}/100`} />}
                     {extra.fl_threat_prob != null && <Row k="Federated model threat score" v={pct(extra.fl_threat_prob)} />}
+                    {extra.crash_type != null && <Row k="Crash type" v={String(extra.crash_type).replace("_", " ")} />}
+                    {meta.threshold_verdict && <Row k="Positive windows" v={`${meta.threshold_verdict.frames_in_violation} / ${meta.threshold_verdict.frames_evaluated}`} />}
                   </dl>
                 </section>
               )}

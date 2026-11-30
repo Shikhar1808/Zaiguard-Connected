@@ -123,6 +123,8 @@ async def feedback(alert_id: str, body: FeedbackIn, request: Request,
     try:
         result = await request.app.state.engine.feedback(alert_id, body.action, body.permanent)
     except EngineError as exc:
+        if exc.status in (401, 403):   # engine key problem, not the operator's session — don't log them out
+            raise HTTPException(502, "Alert engine rejected the API key — check ENGINE_API_KEY") from exc
         raise HTTPException(502 if exc.status >= 500 else exc.status, exc.detail) from exc
     await audit(pool, user.username, f"alert.{body.action}", alert_id, {"permanent": body.permanent})
     return {"result": jsonable(result), "alert": decorate(request, await _fetch(pool, alert_id))}
