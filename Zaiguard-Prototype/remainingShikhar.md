@@ -1,9 +1,10 @@
 # Remaining Work — ZaiGuard (Prototype + Alert Engine)
 
 Single tracker for everything left to fix or build across both components.
-Updated **30 Nov 2026**, after the full audit, fixes, and an end-to-end test
-run: 53 prototype tests + 234 alert-engine tests passing, plus live
-engine ↔ prototype runs.
+Updated **30 Nov 2026** (evening): most High and Medium items are fixed (first
+table). **Open High: E12 (dog false alarms), B1
+tuning (crash trigger unproven, still off) and B6 (needs a real camera).** Also
+open: the Low items (A7, B4, B5, B7, B8, C6–C10, E2, E5–E11, E16–E18), **E13** (camera limits; Medium) and C3 tuning.
 
 Each item has **What**, **Where**, and **Done when**, so it can be picked up
 directly. IDs (A1, B2, …) are stable — refer to them in commits and PRs.
@@ -12,63 +13,38 @@ Implementation sketches for larger features are in
 
 ---
 
-## ⏭️ Next up — planned, not started (30 Nov 2026)
+## ✅ Fixed on 30 Nov 2026 (branch `fixes-high-medium`)
 
-Changes agreed in design, waiting to be implemented. Do them in this order:
-N1 → N4 → N2 → N5 → N3 (N4 is small and makes N1's numbers meaningful). Each one: run `.venv/Scripts/python -m pytest -q tests/` after (69 passing before).
+Tests after: prototype 102, engine 233, FL 7 (+6 stage 5), dashboard backend 43 with the full stack, Playwright 31, frontend 36 + `tsc`.
+The numbers below are from before the sampler fix; newer 1/2/4-camera results are in E13.
+Live check (1 camera, `violence.mp4`, GPU): **0.74 CPU cores** (was 13.2), 70–89 threads (was 103),
+GPU 17 % avg / 577 MB, backbone 16 ms/frame, ~16 fps (was 2.8–10), no violence frame drops (was 301 in 12 min).
 
-### N1. Run the models on the GPU (RTX 3050) — 🔴 High
-- **What:** The GPU sits at 0% because ONNX Runtime only sees the CPU (`ort.get_available_providers()` → `['AzureExecutionProvider', 'CPUExecutionProvider']`). Cause: `pyproject.toml` lists both `onnxruntime` (CPU) and `onnxruntime-gpu`. Both install into the same `onnxruntime/` folder, and the CPU wheel overwrote the GPU one's core module. The CUDA 12 / cuDNN 9 DLLs it needs are also missing (torch here is the CPU build, so it can't supply them). `_build_session` then silently falls back to CPU.
-- **Steps:**
-  1. `pyproject.toml`: delete `"onnxruntime>=1.17"`, change `"onnxruntime-gpu>=1.24.3"` → `"onnxruntime-gpu[cuda,cudnn]>=1.24.3"` (pulls NVIDIA's CUDA/cuDNN as pip wheels — no system CUDA install).
-  2. Reinstall (`uv run` is broken on this machine, so target the venv directly):
-     `uv pip uninstall --python .venv/Scripts/python onnxruntime onnxruntime-gpu` then
-     `uv pip install --python .venv/Scripts/python "onnxruntime-gpu[cuda,cudnn]>=1.24.3"`.
-  3. `inference/backbone.py` `_build_session`: call `ort.preload_dlls()` (guarded with `hasattr`) before creating the CUDA session, and log `sess.get_providers()[0]` so a CPU fallback is visible in the log.
-  4. Verify: `CUDAExecutionProvider` is listed; time yolov8n, yolo11s-pose (640), GRU on GPU vs CPU (CPU baseline: pose 100 ms @640, 51 @480, 34 @384; GRU 6 ms).
-- **Stays on CPU (fine):** video decode, motion gate, ByteTrack, feature maths, preview drawing.
-- **Done when:** the app log shows CUDA for every model session, pose runs in ~10 ms, and violence keeps up at 25 fps without "frames dropped" warnings.
-- **Don't do while** a CPU benchmark / test run is in progress — swapping ONNX Runtime breaks it.
+| ID | Fix | Where |
+|---|---|---|
+| N1 / E4 | GPU: only `onnxruntime-gpu[cuda,cudnn]` (CPU wheel removed, platform markers for mac / Py 3.10), `ort.preload_dlls()`, CPU fallback logged as WARNING. GPU: yolov8n 7 ms, pose 13 ms, crash model 31 ms. | `pyproject.toml`, `uv.lock`, `inference/backbone.py` |
+| N4 | All sessions: `allow_spinning=0`, `onnx_intra_threads` (4), 1 inter-op thread. | `backbone._session_options` |
+| N2 | BGR → RGB before YOLO. Person found: nonviolence 0 → 93 %, violence 33 → 59 %, violence2 100 → 83 %. | `backbone._preprocess` |
+| N5 | Violence fires only on a frame with a matched person; `involved_ids` never empty in the eval. | `classifiers/violence.py` |
+| N3 | `detect: [...]` per camera; missing = all, `[]` = none, typo = startup error; unauth without schedule = always restricted. Old `cameras:` lists removed. | `core/config_loader.py`, `inference/classifier_runner.py`, `config/cameras.yaml` |
+| A1 / E1 | Startup removes duplicate `tier_config` rows and overlapping time windows (both seed files had run; rows 1–5 came from the deleted `02_seed_data.sql`), adds a unique `(pipeline, min_confidence)` index; seed uses `ON CONFLICT`; multipliers load in fixed order (newest wins). Settings page names the step that failed and what is already saved. | `db/runtime_schema.py`, `db/init/*.sql`, `config/thresholds.py`, `settings/page.tsx` |
+| A2 | Dedup compares capture times: two events more than a TTL apart are separate incidents, so a spooled replay can't swallow the live alert. | `layers/dedup.py` (+3 tests) |
+| A3 | `.env` also read from the project root; warning at startup when the engine API key is empty. | `core/config_loader.py`, `postproc/alert_engine_client.py` |
+| A5 | Crash model runs in its own worker thread, only after a trigger. | `classifiers/road_accident.py` |
+| A6 | Engine ignores a `CURL_CA_BUNDLE` that points to a missing file (set machine-wide by the PostgreSQL installer here); tests no longer need `env -u`. | `ZAIgaurd-alert-engine/config/settings.py` |
+| B1 | Crash **trigger** from vehicle tracks (new contact + hard braking, ≥ 1.5 box sizes/s, edge boxes ignored), then the model names the type. No false alarm on 4 normal clips; still **off** until tuned (B6). | `classifiers/road_accident.py`, guide §5.4 |
+| B2 | Already done by the dashboard merge: `EvidenceRecorder` saves clips headless. | `postproc/evidence.py` |
+| B3 | Schedule windows take `days: [mon, …]`; overnight windows belong to their start day. | `core/config_loader.py`, `config/schedules.yaml` |
+| C1 | Dog classifier exists (`dog_threat.py`, teammate). | — |
+| C2 | `mean_speed_px_per_s` and `frame_motion_score` filled. | `backbone.py`, `frame_sampler.py` |
+| C4 / C5 | Dashboard + live feed (pg_notify) from the dashboard merge. | `dashboard-*` |
+| E3 / A4 | FL test exports to `tmp_path`. Engine tests always use the throwaway e2e stack (ports 55433 / 56381 / 56333) and abort if settings point elsewhere; 232 pass there and the dev data snapshot was identical before and after. Prototype e2e runs use a temp output dir and `retention_days: 0`. A first attempt deleted all `CAM_*` rows from the dev DB, which `simulate_traffic.py` also uses — removed; don't clean shared data by ID prefix. Manual prototype runs with the normal config still clean up old outputs (guide §0.7). | `FL-Project/`, `ZAIgaurd-alert-engine/tests/conftest.py`, `e2e_tests/` |
+| new | Frame sampler gave ~15 fps from a 30 fps feed capped at 25 (gap rule) → now schedules slots, ~25 fps. | `ingestion/frame_sampler.py` |
+| new | A violence alert below `violence_min_confidence` no longer starts the 30 s cooldown. | `classifiers/violence.py` |
 
-### N2. Backbone feeds BGR instead of RGB — 🔴 High (hurts every classifier)
-- **What:** OpenCV frames are BGR; YOLOv8n was trained on RGB. `inference/backbone.py` `_preprocess` never converts (the only `cvtColor` in the pipeline is the grayscale motion gate). Measured on the violence sample videos: persons found in 0% of `nonviolence.mp4` frames as BGR vs 93% as RGB; 33% vs 59% on `violence.mp4`. Fewer persons → fewer unauth / dog / violence detections (violence only runs pose when the backbone sees a person).
-- **Fix (1 line):** in `_preprocess`: `resized = cv2.cvtColor(cv2.resize(frame, size), cv2.COLOR_BGR2RGB)`. Add a test that a red-only frame reaches the model as channel 0.
-- **Later, optional:** `_preprocess` also stretches the frame instead of letterboxing (ultralytics pads with grey 114). Measure after the colour fix before changing it.
-- **Done when:** re-run of the 3 sample videos shows the higher person-detection rates above, and `nonviolence.mp4` is re-checked for false violence alerts (the upstream repo itself alerts on it at full frame rate). Test scripts to re-use: `run_compare.py` / `analyze.py` (were in the session scratchpad — copy them out first if wanted; scratch is cleared on reboot).
-
-### N4. ONNX Runtime sessions fight over CPU threads — 🔴 High
-- **What:** Every session (`_build_session` in `inference/backbone.py`) uses default `SessionOptions`, so the backbone, pose and GRU sessions each start a full-size spinning thread pool. Measured: pose+GRU p50 **511 ms** in one process with the backbone, **71 ms** with `session.intra_op.allow_spinning = "0"`. In the live run this made the violence worker fall ~4 s behind real time and drop frames — and dropped frames inflate the velocity features (see N2/C3).
-- **Fix:** in `_build_session`, `so = ort.SessionOptions(); so.add_session_config_entry("session.intra_op.allow_spinning", "0")`, optionally cap `so.intra_op_num_threads` (e.g. 4), and pass `sess_options=so` to both the CUDA and CPU constructors. Still worth doing after N1 (CPU fallback path).
-- **Done when:** `ViolenceClassifier.process()` p50 on CPU at 640 px drops to ~100 ms, and a 45 s live run on `violence.mp4` has no "frames dropped" warning.
-
-### N5. Violence alert can fire with nobody in it — 🟡 Medium
-- **What:** `classifiers/violence.py` (`process`) fires on the window history alone. If the current frame has no matched person, the alert has `involved_ids=[]` and a full-frame bbox — seen both offline and live on `violence.mp4` (p=0.70, people=0).
-- **Fix:** only fire when the current frame has ≥1 matched person (keep the window history, just wait for a frame with people); test it.
-- **Done when:** no violence alert has empty `involved_ids`.
-
-### N3. Choose detections per camera (`detect:` in `cameras.yaml`) — 🟡 Medium (demo)
-- **What:** Today each classifier picks cameras differently: unauth = cameras in `schedules.yaml` (all entries are commented out, so unauth fires nowhere), violence / road_accident = `extensions.classifiers.<name>.cameras`, dog_attack = always every camera. Goal for the demo: swap e.g. "unauth on cam 2, dog on cam 1" by editing one list.
-- **Design:**
-  ```yaml
-  cameras:
-    - camera_id: cam_01
-      detect: [dog_attack]
-    - camera_id: phone_01
-      detect: [unauth_access, violence]
-  ```
-  - `detect` missing → camera runs every enabled classifier (old configs keep working). `detect: []` → preview only.
-  - Allowed names: `unauth_access`, `dog_attack`, `violence`, `road_accident`. Typo → startup error (Pydantic validator on `CameraConfig`).
-  - A camera that lists `unauth_access` but has no `schedules.yaml` entry → **always restricted** (any person alerts). A schedule entry, if present, wins.
-  - `extensions.classifiers.<name>.enabled` still decides whether the model loads; `detect:` decides where it runs. Listed-but-disabled → skipped with a warning.
-- **Steps:**
-  1. `core/config_loader.py`: `CameraConfig.detect: list[str] | None = None` + validator; drop `"cameras": []` from the extensions default.
-  2. `inference/classifier_runner.py`: take `detect: dict[camera_id, set[str] | None]`; in the loop skip `clf` when the camera's set is not None and `clf.event_type` isn't in it.
-  3. `core/pipeline.py`: build that map from `cfg.cameras`, pass it to the runner; add `CameraSchedule(camera_id, restricted=True, allowed=[])` for cameras that list unauth without a schedule.
-  4. Remove the per-classifier camera filter: `self.cameras` in `classifiers/violence.py` and `classifiers/road_accident.py`, the `cameras:` keys in `config/thresholds.yaml`, and the `cameras=` args in `pipeline.py`.
-  5. `config/cameras.yaml`: add commented `detect:` examples on each camera. Short note in `README.md`.
-  6. Tests: routing (a `[dog_attack]` camera never reaches unauth), typo rejected, unauth-without-schedule fires, no `detect` = all.
-- **Not included:** changing cameras while running (restart instead), per-camera thresholds.
-- **Done when:** swapping two `detect:` lists and restarting moves the detections between cameras, with the tests above passing.
+**Still open from High:** **E12** (dog false alarms), **B1** (crash trigger unproven) and **B6** — real camera + tuning (needs hardware; includes the crash
+trigger on ground-level crash footage — the local crash clips are drone shots where yolov8n
+finds almost no vehicles).
 
 ---
 
@@ -77,7 +53,7 @@ N1 → N4 → N2 → N5 → N3 (N4 is small and makes N1's numbers meaningful). 
 Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need the e2e stack), FL 6 ✅, frontend vitest 36 ✅ + `tsc` + `next build` ✅, Playwright 24/31. Live chain prototype → engine → dashboard works (violence + unauth alerts, snapshots/clips served, WebSocket push in 0.45 s, confirm/dismiss with the key).
 **Fixed before merging:** the e2e harness now runs the engine without a key (`e2e_tests/_env.py`), and an engine 401/403 no longer logs the operator out (`dashboard-backend/app/routers/alerts.py` → 502 "check ENGINE_API_KEY").
 
-### E1. Settings "Save & apply" half-applies and fails — 🔴 High (demo-visible)
+### E1. Settings "Save & apply" half-applies and fails — 🔴 High (demo-visible)  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** Duplicate `tier_config` rows (see A1) make the tiers PUT fail with 422, after thresholds and similarity were already saved and the engine reloaded. The UI shows no success, but the threshold change is live.
 - **Where:** `ZAIgaurd-alert-engine/db/init/schemas.sql` / `seed.sql` (no unique key), `dashboard-frontend/src/app/(app)/settings/page.tsx` (3 sequential PUTs).
 - **Done when:** A1 is fixed (unique `(pipeline, min_confidence)`, seed `ON CONFLICT DO NOTHING`, duplicates removed), and the page saves in one request (or reports partial failure).
@@ -86,16 +62,18 @@ Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need th
 - **Where:** `settings/page.tsx` (`Saved`), `dashboard-backend/app/routers/config.py` `_reload` returns 200 with `engine_reloaded: false`.
 - **Done when:** the UI shows a warning when `engine_reloaded` is false.
 
-### E3. Test runs touch real data — 🟡 Medium
+### E3. Test runs touch real data — 🟡 Medium — ✅ fixed and verified
+- **Verified:** FL stage 5 passes 6/6; the real models, the `FL-Project/` file listing and the dev data snapshot were unchanged. The laptop package was also missing `src/__init__.py` (fixed). Manual prototype runs with the normal config still delete old outputs (guide §0.7).
+- **Was reopened:** `e2e_tests/test_fl_federation.py` (stage 5 of `run_all_tests.py`) still overwrote the real `canine_threat_head.pt` and replaced the laptop zip in `FL-Project/`. It now exports to a temp path, checks the real model's hash, and builds the package from a temp copy.
 - **What:** (a) `FL-Project/tests/test_multi_client_simulation.py` starts a real FL server that overwrites `Zaiguard-Prototype/models/fl/canine_threat_head.pt` (happened on 30 Nov — previous model lost). (b) The engine test suite deletes the dev Qdrant `dismissed_alerts` collection and leaves `event_log`/`outbox` rows (`CAM_TEST_*`). (c) Prototype `StorageCleanup` deletes old `outputs/` dated folders at startup (see guide §0.6).
 - **Done when:** the FL test exports to `tmp_path`; engine tests use the e2e ports or a separate DB/collection; test configs set `retention_days: 0`.
 
-### E4. Prototype saturates the CPU — 🟡 Medium (see N1/N4)
+### E4. Prototype saturates the CPU — 🟡 Medium (see N1/N4)  ✅ **Fixed 30 Nov** — see the table at the top
 - **Measured:** 1 camera (438×484, 30 fps) → 13.2 of 16 cores, 632 MB, 103 threads; live fps 2.8–10 vs cap 25; video plays at 0.44× real time; violence worker dropped 301 frames in 12 min.
 - **Done when:** N1 (GPU) and N4 (session thread limits: `intra_op_num_threads` 2–4, `inter_op_num_threads` 1) are done and re-measured.
 
-### E5. Evidence clips shorter than configured — 🟠 Low/Medium
-- **Measured:** 21 clips of 8–18 frames (1.6–3.6 s) vs configured 3 s pre + 2 s post. Likely cause (unverified): pipeline lags capture time, so the buffer covers less wall-time. Recheck after E4.
+### E5. Evidence clips shorter than configured — 🟠 Low
+- **Measured:** 21 clips of 8–18 frames (1.6–3.6 s) vs configured 3 s pre + 2 s post. **After GPU (30 Nov):** 2.6–4.6 s; the short ones line up with the 5 s reconnect gap of a looping file (E6), the rest keep ~4.3 of 5 frames/s at ~16 fps input. Recheck after E6.
 - **Where:** `Zaiguard-Prototype/postproc/evidence.py` (`_save_clip`).
 
 ### E6. File cameras show "failed" at every loop — 🟠 Low
@@ -113,6 +91,44 @@ Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need th
 ### E9. Dismissals create duplicate rules; rule hour may surprise — 🟠 Low
 - **What:** each dismiss of the same alert adds an identical 24 h rule; the rule covers the alert's local hour only (e.g. 12–12), so dismissing at 13:01 doesn't cover "now". By design, but worth a UI hint.
 - **Fix:** skip creating a rule identical to an active one; show the covered hour in the dismiss dialog.
+
+### E12. `dog_attack` false alarms on people fighting — 🔴 High (demo-visible) — **open**
+- **Measured:** 16 alerts (2 cameras) and 14 (4 cameras) from the `violence2` video, confidence 0.58–0.81. 4 of 30 snapshots checked: no dog in any, 3 had a "dog" box on people. YOLOv8n mislabelling is likely, not confirmed.
+- **Until fixed:** leave `dog_attack` out of `detect:` on cameras watching people.
+
+### E13. Many cameras at full frame rate can't keep up — 🟡 Medium — **improved 1 Dec, limits remain**
+- **Cause (timed):** one thread ran YOLO (~16 ms with 4 cameras), image preparation (~5 ms), post-processing (~2.6 ms) and tracking (~1 ms).
+- **Fixed:** post-processing 2.4 → 0.5 ms (identical detections on 3,209 frames; tracking identical in 4 threaded tests) and image preparation in its own thread (`inference/backbone.py`). 4-camera **YOLO** total in an old/new/old/new comparison: 42.4 and 42.4 → **54.5 and 57.2 fps (~32 % faster)**. **Violence didn't speed up** (~41 → 40–43 fps in total); its drops rose from ~95 to ~1,280 per 90 s, so it's the next limit.
+- **Also:** `core/power.py` turns off Windows power throttling for the app (YOLO steps alone: 65–67 ms by default → 15–17 ms; throttling is the likely cause, not proven). `sample_fps` sets the AI frame rate per camera, and the tracker uses the same rate (never above `fps_cap`, so `phone_01` now runs at 15, not 25).
+- **Fixed after review:** 5 fps cameras' clips lost 20–33 % of their frames and played too fast (now 4.8–5.2 s for a 5 s event, 4.4 s right after startup; was 3.2–4.2 s). A model error or bad frame now skips that frame instead of stopping detection on every camera (first and every 100th error logged).
+- **Keeps up:** 1 camera at 25 fps; 1 violence at 25 fps + 3 unauth at 5 fps; 8 unauth-only at 5 fps. Video files, one 90 s run each.
+- **Doesn't keep up:** 2 cameras at 25 fps with violence on both (YOLO is fine; violence gets 18–20 fps each), or 4 cameras at 25 fps (42–44 % of frames lost). Violence handles ~38–43 fps in total, so use it on one camera.
+- **Not used:** batching, FP16, TensorRT, GPU decoding. Reasons, numbers and setup: `docs/MULTI_CAMERA.md`.
+- **Left:** test real cameras, longer runs and sub-streams; speed up the violence worker (pose model) if two violence cameras are needed; `unauth_access` accuracy at 5 fps hasn't been measured.
+
+### E18. Small backbone issues from the review — 🟠 Low — **open**
+- The tracker isn't updated when a frame has no detections, so an old track ID can come back even after 60 s in an empty scene. Not new; could affect per-track cooldowns and history.
+- `Pipeline.stop()` doesn't join the image-preparation thread (a daemon that stops within ~0.5 s; no leak seen).
+- `tests/test_power.py` expects the Windows call to succeed, so it could fail on unsupported Windows versions (the app only logs a warning).
+
+### E17. Several PCs: evidence only from one of them — 🟠 Low — **open**
+- Several prototypes can send alerts to one engine if every `camera_id` is unique (tested with two senders on one PC; with the same ID, one of two alerts was dropped as a repeat). The dashboard reads status, snapshots and clips from one prototype folder, so other PCs' alerts appear without them. Needs shared storage or uploads.
+
+### E14. Code mixes the host and database clocks — 🟡 Medium — ✅ fixed, small limits remain
+- **Verified:** dashboard backend full-stack tests 10/10 clean (was 3/8), including runs where the DB clock was ahead during the tests that used to fail. The new expiry test fails on the old rule code and passes on the new.
+- **Limits:** analytics allows 1 min of difference; if the DB clock steps back right after "expire now", the rule stays active until it catches up. Keep the clocks synced.
+- **What:** dashboard backend tests were flaky (3 of 8 runs clean). New rows could look like the future and go uncounted, and an expired rule could keep suppressing for a moment. Likely cause (unproven): the clocks differ by up to ~1 s.
+- **Fix:** rolling ranges ("last 24h") allow 1 min of skew (chosen end times stay exact); rule expiry uses the database clock.
+
+### E15. Sampler log hid dropped frames — 🟠 Low — ✅ fixed
+- **Limit:** with `motion_threshold` > 0 (repo: 0), the overload branch can count more frames than were due.
+- Frames that didn't fit in the queue were counted as sent. They're now counted as dropped, and the periodic report is a WARNING when there are new drops. Which frames are kept didn't change. `rtsp_reader.py` still drops frames silently when `raw_frames` is full.
+
+### E16. FL venv points at an older checkout — 🟠 Low (this machine only) — **open**
+- `FL-Project/.venv/Lib/site-packages/_editable_impl_test.pth` adds `C:\Users\saxen\Desktop\work\capstone\FL-Project`, so a script can import the old `src`. Reinstall the venv or remove that line after checking nothing needs it.
+
+### E11. `main.py` always logs into `Zaiguard-Prototype/logs/` — ⚪
+- Gitignored, but there's no flag to send logs elsewhere (test runs write into the repo folder).
 
 ### E10. Smaller inconsistencies — ⚪
 - Prototype `ts_iso` has no timezone offset (engine stores UTC); violence `timestamp` is the window start (~5 s before `wall_time`).
@@ -144,32 +160,32 @@ Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need th
 
 ## A. Bugs found in testing — fix first
 
-### A1. Duplicate config rows make thresholds unpredictable — 🔴 High
+### A1. Duplicate config rows make thresholds unpredictable — 🔴 High  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** The live DB has 10 overlapping `time_multiplier_config` rows (seed has 5; ids 6–10 are extra, e.g. hour 2 ×0.70 *and* ×0.85) and duplicated `tier_config` rows (ids 18–29 repeat 1–17). `config/thresholds.py` loads time multipliers with no `ORDER BY`, and `get_time_multiplier()` returns the first match, so the multiplier depends on Postgres row order.
 - **Where:** `ZAIgaurd-alert-engine/config/thresholds.py` (`_reload`, `get_time_multiplier`); `db/init/02_seed_data.sql` (the `tier_config` inserts have no unique key or `ON CONFLICT`).
 - **Done when:** loading is deterministic (`ORDER BY id`); the extra rows are removed after checking where they came from; `tier_config` has a unique `(pipeline, min_confidence)` constraint; a test shows overlapping windows resolve the same way every time.
 
-### A2. Resent (spooled) alerts suppress fresh live alerts — 🔴 High
+### A2. Resent (spooled) alerts suppress fresh live alerts — 🔴 High  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** After the engine comes back, the edge replays spooled alerts. The engine's Redis dedup works on *arrival* time, so an old replayed alert opens a new incident and the real live alert that follows is dropped as a duplicate (seen in testing: a live alert at 21:16:31 was dropped behind a replay from 21:15:23).
 - **Where:** `Zaiguard-Prototype/postproc/alert_engine_client.py` (`_deliver`, `_flush_spool`); `ZAIgaurd-alert-engine/layers/dedup.py`.
 - **Done when:** a replayed event older than the dedup TTL can't block newer live events (e.g. the engine skips Layer 3 for events whose `timestamp` is older than the TTL but still writes them to `alert_log`); a test covers the "engine down → spool → restart → live alert" sequence.
 
-### A3. `--config` outside the repo loses the API key — 🟡 Medium
+### A3. `--config` outside the repo loses the API key — 🟡 Medium  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** `.env` is only searched in the config dir and its parent, so a config dir elsewhere gets an empty `ALERT_ENGINE_API_KEY`, and every send gets 401 and is spooled.
 - **Where:** `Zaiguard-Prototype/core/config_loader.py` (`_load_env_file`).
 - **Done when:** the project-root `.env` (next to `main.py`) is also loaded, and startup logs a warning when the engine is enabled but no API key is set.
 
-### A4. Engine tests leave rows in the live DB — 🟠 Low
+### A4. Engine tests leave rows in the live DB — 🟠 Low  ✅ **Fixed 30 Nov** — tests no longer use the live DB (see E3 at the top)
 - **What:** After the suite, processed `outbox` rows remain whose `alert_id`s aren't in `alert_log`.
 - **Where:** `ZAIgaurd-alert-engine/tests/test_feedback.py` cleanup helpers (they delete by `payload->>'camera_id'`; some tests' rows don't match).
 - **Done when:** a full test run leaves `outbox`, `alert_log` and `suppression_rules` as it found them.
 
-### A5. Frames dropped under load with both classifiers — 🟡 Medium
+### A5. Frames dropped under load with both classifiers — 🟡 Medium  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** About 30 s into a run with `unauth_access` + `road_accident`, the log repeats `sampled_frames full — dropped`. Crash inference takes ~240 ms on CPU (up to 4 s under load) and blocks the single classifier thread.
 - **Where:** `inference/classifier_runner.py`, `classifiers/road_accident.py`.
 - **Done when:** crash inference runs off the classifier thread (its own worker, or a larger stride when queues are full), and a 4-camera run shows no sustained drops.
 
-### A6. Machine environment: broken `CURL_CA_BUNDLE` — 🟡 Medium (setup, not code)
+### A6. Machine environment: broken `CURL_CA_BUNDLE` — 🟡 Medium (setup, not code)  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** This Windows machine has `CURL_CA_BUNDLE` pointing to a missing PostgreSQL cert file. It breaks HTTPS in Python `requests`, so the sentence model can't load and semantic suppression (Layer 4B) is silently off. Tests and live runs only work with `env -u CURL_CA_BUNDLE`.
 - **Where:** Windows system environment variables.
 - **Done when:** the variable is removed or fixed, and the README setup section mentions the symptom.
@@ -182,7 +198,7 @@ Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need th
 
 ## B. Gaps inside built features
 
-### B1. Crash model can't detect crashes, only type them — 🔴 High
+### B1. Crash model can't detect crashes, only type them — 🔴 High  ✅ **Fixed 30 Nov** — see the table at the top
 - **Update (2026-11-30):** label map confirmed: `0 sideswipe, 1 rear_end, 2 single, 3 head_on, 4 t_bone`. There is **no "no crash" class**, so "crash prob = 1 − p[0]" is meaningless (it is really "not sideswipe"). The table below was scored that way and is invalid as a detection test. `road_accident` is now `enabled: false`.
 - **Fix needed:** a separate crash trigger decides *whether* a crash happened. Option: vehicle tracks from the backbone — boxes overlapping + sudden speed drop (same geometry/speed work as C1/dog-attack). Option: a binary crash/no-crash model. Then run this model only on triggered clips to label the type. Remove `accident_negative_class`; alert confidence comes from the trigger, the type from this model.
 - **Old results** (Mixkit clips, 5 fps, 32-frame windows, wrong score):
@@ -203,12 +219,12 @@ Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need th
 - **Where:** `config/thresholds.yaml` (`accident_class_labels`, `accident_negative_class`, `accident_score`); `classifiers/road_accident.py`.
 - **Done when:** real class names and training preprocessing are confirmed from whoever trained the model; tested on clips that show the impact, from the camera angle we'll actually use; the threshold is set from those results; the 2034-style aerial false alarm is understood.
 
-### B2. Clips only exist when the preview window runs — 🟡 Medium
+### B2. Clips only exist when the preview window runs — 🟡 Medium  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** Headless mode (`--no-preview`) saves snapshots but no clips. `clip_path` never reaches the JSONL or the engine, because the clip is written after the alert is sent.
 - **Where:** `postproc/preview.py` (clip buffer lives here), `postproc/deduplicator.py`, `postproc/alerter.py`.
 - **Done when:** clip buffering and saving live in a thread that runs headless too, and `clip_path` (or a follow-up update) reaches the engine.
 
-### B3. Schedules ignore day of week — 🟡 Medium
+### B3. Schedules ignore day of week — 🟡 Medium  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** `schedules.yaml` only has hour windows, so weekends can't be treated differently.
 - **Where:** `core/config_loader.py` (`TimeWindow`, `CameraSchedule`), `classifiers/unauth_access.py`.
 - **Done when:** windows accept an optional `days: [mon, …]`, and the tests cover a weekday vs. weekend case.
@@ -241,7 +257,7 @@ Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need th
 
 ## C. Not built yet
 
-### C1. Dog attack classifier — 🟡 Medium
+### C1. Dog attack classifier — 🟡 Medium  ✅ **Fixed 30 Nov** — see the table at the top
 - **What exists:**
   - The engine side is ready: the `dog_attack` pipeline enum, threshold 0.68, tiers HIGH ≥ 0.80 / MEDIUM ≥ 0.68, similarity 0.85, and tests.
   - On the edge, YOLO detects `dog` (COCO 16) and ByteTrack tracks it.
@@ -256,7 +272,7 @@ Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need th
   3. `dog_*` settings in `thresholds.yaml`, a per-type entry in `Deduplicator._PREFIX`, and tests.
 - **Known limit:** proximity can't tell play from attack — expect false alarms until a pose or behaviour model is added.
 
-### C2. Speed and motion fields are always 0 — 🟡 Medium (needed by C1)
+### C2. Speed and motion fields are always 0 — 🟡 Medium (needed by C1)  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** `SceneFeatures.mean_speed_px_per_s` and `frame_motion_score` are never set, but are sent to the engine and the JSONL as `0.0`. `FrameSampler` already computes the motion score, then discards it.
 - **Where:** `inference/backbone.py` (`_build_scene`), `ingestion/frame_sampler.py`, `core/packets.py` (`FramePacket`).
 - **Done when:** both fields carry real values (or are removed), with a test.
@@ -274,12 +290,12 @@ Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need th
   Frame rate: at 15 fps / 5 fps violence2's mean p rises to 0.55 / 0.88 (velocity features grow when frames are skipped). Pose size: 480 ≈ 640 in results at half the cost; 384 starts to drift. Pose alone: 65 / 36 / 25 ms at 640 / 480 / 384.
 - **Left:** (0) N2, N4, N5 above. (1) on CPU the worker drops frames when it falls behind, which inflates per-frame velocities — use GPU, a smaller `violence_pose_size`, or 1 camera. (2) Our person IDs come from the YOLOv8n tracks (IoU match), not the pose model's own tracker — results can differ slightly from the repo. (3) Validate on our own camera footage; licence of the upstream repo is unstated (YOLO11 is AGPL-3.0).
 
-### C4. Web dashboard — 🟡 Medium
+### C4. Web dashboard — 🟡 Medium  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** No code (`Zaiguard-Prototype/dashboard/` is an empty package). Planned: FastAPI backend (`/api/alerts`, `/api/alerts/{id}`, `/api/cameras`, `/api/clips/{file}`, `WS /ws/alerts`) and a Next.js frontend (overview, alert list/detail, camera matrix, clip player, Dismiss/Confirm buttons calling the engine's `POST /feedback` with the API key).
 - **Where:** `FUTURE_IMPLEMENTATION_GUIDE.md` §2–3; diagrams 5 and 7 in `ARCHITECTURE_DIAGRAMS.md`.
 - **Done when:** an operator can see live alerts, play the clip, and dismiss/confirm from the browser.
 
-### C5. Live alert feed (engine → dashboard) — 🟡 Medium (needed by C4)
+### C5. Live alert feed (engine → dashboard) — 🟡 Medium (needed by C4)  ✅ **Fixed 30 Nov** — see the table at the top
 - **What:** Layer 5 only writes to `alert_log`; nothing publishes alerts, so a dashboard would have to poll.
 - **Where:** `ZAIgaurd-alert-engine/pipeline.py` (after `_write_alert_log`).
 - **Done when:** each emitted alert is `XADD`ed to a Redis stream (e.g. `alerts`) that the dashboard backend reads for `/ws/alerts`.
@@ -310,11 +326,8 @@ Full run: prototype 84 ✅, engine 228 ✅, dashboard backend 11 ✅ (31 need th
 
 ## Suggested order
 
-1. **A1, A2** — the engine can currently pick the wrong threshold and drop real alerts after an outage.
-2. **A6** — fix the machine env var so semantic suppression actually runs here.
-3. **B1, B6** — validate the crash model and tune on a real camera; this decides whether the demo is credible.
-4. **A3, A5** — config and load robustness.
-5. **C2 → C1** — speed/motion fields, then the dog attack classifier.
-6. **C5 → C4** — live feed, then the dashboard.
-7. **B2, B3, B7, C6, C7** — completeness.
-8. **C3, C8, C9, C10, B4, B5, A4, A7** — as time allows or as decided.
+1. **B6** — real camera for an hour, count false alarms, tune `unauth_*`, `violence_*`, then the crash trigger on ground-level footage before `road_accident.enabled: true`.
+2. **E6, E7** — looping-file reconnect and violence threshold alignment (both visible in a demo).
+3. **E2, E8, E9, A7** — small consistency fixes.
+4. **B4, B5, B7, B8, C6, C7** — completeness.
+5. **C8, C9, C10** — as decided.

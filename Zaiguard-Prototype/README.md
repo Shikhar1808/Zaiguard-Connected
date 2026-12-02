@@ -121,6 +121,11 @@ own preview window. **A minimum of 1 enabled camera is required**; the
 pipeline refuses to start with zero. See `docs/MULTI_CAMERA.md` for the
 full rules, including what happens when a camera's source can't be reached.
 
+**Which detections run where:** add `detect:` to a camera, e.g.
+`detect: [dog_attack]` or `detect: [unauth_access, violence]`. Without the
+key the camera runs every enabled classifier; `detect: []` = preview only.
+To swap detections between cameras, swap the lists and restart.
+
 `cameras.yaml` and `secrets.yaml` are gitignored — never commit real
 credentials.
 
@@ -138,6 +143,7 @@ schedules:
     allowed:
       - start: 8     # 24h clock
         end: 20
+        days: [mon, tue, wed, thu, fri]   # optional; missing = every day
         label: Business hours
 ```
 
@@ -145,7 +151,9 @@ Any detection outside the `allowed` windows triggers the threshold engine.
 An empty `allowed: []` list means the camera is **always** restricted —
 useful for testing or for areas nobody should ever enter (vaults, server rooms).
 
-Cameras with no schedule entry at all are treated as unrestricted (never alert).
+Cameras with no schedule entry at all are treated as unrestricted (never alert),
+unless `cameras.yaml` lists `unauth_access` in their `detect:` — then they are
+always restricted.
 
 ### 6. Tune thresholds (optional)
 

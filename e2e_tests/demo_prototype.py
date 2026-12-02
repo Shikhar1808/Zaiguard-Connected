@@ -31,6 +31,7 @@ def build(workdir: Path, engine_url: str) -> Path:
     thresholds = yaml.safe_load((ROOT / "Zaiguard-Prototype" / "config" / "thresholds.yaml").read_text(encoding="utf-8"))
     thresholds["thresholds"]["backbone_model"] = str(ASSETS / "yolo26s.onnx")
     thresholds["app"]["alert_output_dir"] = str(workdir / "outputs")
+    thresholds["app"]["retention_days"] = 0   # never auto-delete during a test run
     thresholds["extensions"]["alert_engine"]["url"] = engine_url
     # unauth alerts every ~20 s per camera so the demo stays lively
     thresholds["thresholds"]["unauth_cooldown_s"] = 20.0

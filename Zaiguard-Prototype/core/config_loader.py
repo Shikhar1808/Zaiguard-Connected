@@ -19,6 +19,11 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+# Every classifier name a camera can list in `detect:` (classifiers/registry.py)
+DETECT_NAMES = {"unauth_access", "dog_attack", "violence", "road_accident"}
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Time window — one contiguous allowed period
 # ─────────────────────────────────────────────────────────────────────────────
@@ -40,13 +45,35 @@ class TimeWindow(BaseModel):
     start: int = Field(ge=0, le=23)
     end: int   = Field(ge=0, le=23)
     label: str = ""
+    # Optional weekdays (mon..sun) the window applies on; None = every day.
+    # An overnight window belongs to the day it starts: days=[fri], 22→6
+    # covers Friday 22:00 until Saturday 06:00.
+    days: list[str] | None = None
 
-    def is_active(self, hour: int) -> bool:
-        """Return True if *hour* falls inside this allowed window."""
+    def is_active(self, hour: int, weekday: int | None = None) -> bool:
+        """True if *hour* (and *weekday*, 0=Mon, when given) is inside this window."""
         if self.start <= self.end:
-            return self.start <= hour <= self.end
-        # Overnight wrap: e.g. 22 → 6
-        return hour >= self.start or hour <= self.end
+            return self.start <= hour <= self.end and self._on_day(weekday)
+        # Overnight wrap: e.g. 22 → 6; the early-morning part belongs to the previous day
+        if hour >= self.start:
+            return self._on_day(weekday)
+        if hour <= self.end:
+            return self._on_day(None if weekday is None else (weekday - 1) % 7)
+        return False
+
+    def _on_day(self, weekday: int | None) -> bool:
+        return self.days is None or weekday is None or WEEKDAYS[weekday] in self.days
+
+    @field_validator("days", mode="before")
+    @classmethod
+    def valid_days(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        days = [str(d).strip().lower()[:3] for d in v]
+        bad = [d for d in days if d not in WEEKDAYS]
+        if bad:
+            raise ValueError(f"unknown day(s) {bad}; use {WEEKDAYS}")
+        return days
 
     @field_validator("start", "end", mode="before")
     @classmethod
@@ -75,7 +102,7 @@ class CameraSchedule(BaseModel):
     restricted: bool = True
     allowed: list[TimeWindow] = Field(default_factory=list)
 
-    def is_allowed_now(self, hour: int) -> bool:
+    def is_allowed_now(self, hour: int, weekday: int | None = None) -> bool:
         """
         True  → current hour is inside at least one allowed window.
         False → violation (any detection should be flagged).
@@ -83,7 +110,7 @@ class CameraSchedule(BaseModel):
         """
         if not self.restricted:
             return True
-        return any(w.is_active(hour) for w in self.allowed)
+        return any(w.is_active(hour, weekday) for w in self.allowed)
 
     @property
     def schedule_summary(self) -> str:
@@ -92,7 +119,8 @@ class CameraSchedule(BaseModel):
             return "unrestricted"
         if not self.allowed:
             return "always restricted"
-        parts = [f"{w.start:02d}:00-{w.end:02d}:00" for w in self.allowed]
+        parts = [f"{w.start:02d}:00-{w.end:02d}:00" + (f" {'/'.join(w.days)}" if w.days else "")
+                 for w in self.allowed]
         return "allowed " + ", ".join(parts)
 
 
@@ -106,8 +134,21 @@ class CameraConfig(BaseModel):
     label: str = ""
     enabled: bool = True
     fps_cap: int = Field(default=25, ge=1, le=120)
+    # Frames per second sent to the AI models; None = thresholds.motion_sample_fps
+    sample_fps: int | None = Field(default=None, ge=1, le=60)
     width: int = Field(default=1280, ge=1)
     height: int = Field(default=720, ge=1)
+    # Classifiers that run on this camera. None (key missing) = every enabled
+    # classifier; [] = preview/recording only.
+    detect: list[str] | None = None
+
+    @field_validator("detect")
+    @classmethod
+    def known_detections(cls, v: list[str] | None) -> list[str] | None:
+        bad = sorted(set(v or []) - DETECT_NAMES)
+        if bad:
+            raise ValueError(f"unknown detect name(s) {bad}; use {sorted(DETECT_NAMES)}")
+        return v
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -125,6 +166,7 @@ class ThresholdConfig(BaseModel):
     backbone_input_size: list[int] = Field(default=[640, 640])
     backbone_conf: float = Field(default=0.40, ge=0.0, le=1.0)
     backbone_nms_iou: float = Field(default=0.45, ge=0.0, le=1.0)
+    onnx_intra_threads: int = Field(default=4, ge=1)   # CPU threads per ONNX session
 
     # ── motion gate ───────────────────────────────────────────────────────────
     motion_threshold: float = Field(default=4.0, ge=0.0)
@@ -142,19 +184,20 @@ class ThresholdConfig(BaseModel):
     # Second gate in deduplicator — independent of classifier score
     unauth_min_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
 
-    # ── road_accident (crash_type_model.onnx) ─────────────────────────────────
-    accident_clip_len: int = Field(default=32, ge=1)          # frames per model input
-    accident_stride: int = Field(default=8, ge=1)             # run model every N frames per camera
-    accident_score: float = Field(default=0.60, ge=0.0, le=1.0)   # crash prob for a window hit
-    accident_window: int = Field(default=3, ge=1)             # recent inferences considered
-    accident_min_hits: int = Field(default=2, ge=1)           # hits in window needed to fire
+    # ── road_accident (vehicle-track trigger + crash_type_model.onnx) ─────────
+    accident_clip_len: int = Field(default=32, ge=1)          # frames per type-model input
+    accident_min_iou: float = Field(default=0.05, ge=0.0, le=1.0)  # two vehicle boxes touching
+    accident_min_speed: float = Field(default=1.5, ge=0.0)    # box sizes/s before braking counts (~25 km/h car)
+    accident_track_len: int = Field(default=16, ge=8)         # samples per vehicle for speed
+    accident_score: float = Field(default=0.60, ge=0.0, le=1.0)   # deceleration (0..1) for a hit
+    accident_window: int = Field(default=5, ge=1)             # recent frames considered
+    accident_min_hits: int = Field(default=3, ge=1)           # hit frames in window needed to fire
     accident_cooldown_s: float = Field(default=60.0, ge=0.0)
     accident_global_cooldown_s: float = Field(default=60.0, ge=0.0)
     accident_min_confidence: float = Field(default=0.60, ge=0.0, le=1.0)
     accident_class_labels: list[str] = Field(
-        default=["no_crash", "crash_type_1", "crash_type_2", "crash_type_3", "crash_type_4"]
+        default=["sideswipe", "rear_end", "single", "head_on", "t_bone"]
     )
-    accident_negative_class: int = Field(default=0, ge=0)     # index of "no crash"
     # ── dog_attack / threat detection ─────────────────────────────────────────
     dog_attack_accel_threshold: float = Field(default=15.0, ge=0.0)
     dog_attack_ar_var_threshold: float = Field(default=0.05, ge=0.0)
@@ -246,17 +289,40 @@ class AppConfig(BaseModel):
                 return s
         return CameraSchedule(camera_id=camera_id, restricted=False)
 
+    def sample_fps_by_camera(self) -> dict[str, int]:
+        """AI frame rate of every camera: `sample_fps` (or the global default), but
+        never above `fps_cap`, the fastest rate the reader delivers."""
+        return {c.camera_id: min(c.sample_fps or self.thresholds.motion_sample_fps, c.fps_cap)
+                for c in self.cameras}
+
+    def detects(self, camera_id: str, event_type: str) -> bool:
+        """Should *event_type* run on this camera (cameras.yaml `detect:`)?"""
+        cam = next((c for c in self.cameras if c.camera_id == camera_id), None)
+        return cam is None or cam.detect is None or event_type in cam.detect
+
+    def unauth_schedules(self) -> list[CameraSchedule]:
+        """schedules.yaml, plus 'always restricted' for cameras that list
+        unauth_access in `detect:` but have no schedule entry."""
+        have = {s.camera_id for s in self.schedules}
+        extra = [CameraSchedule(camera_id=c.camera_id, label=c.label, restricted=True, allowed=[])
+                 for c in self.cameras
+                 if c.detect and "unauth_access" in c.detect and c.camera_id not in have]
+        return list(self.schedules) + extra
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Loader
 # ─────────────────────────────────────────────────────────────────────────────
 
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent   # next to main.py
+
+
 def _load_env_file(base_dir: Path) -> None:
-    """Load key-value pairs from .env file into os.environ if present."""
-    env_file = base_dir / ".env"
-    if not env_file.exists():
-        env_file = base_dir.parent / ".env"
-    if env_file.exists():
+    """Load the first .env found in the config dir, its parent, or the project
+    root (so a --config dir outside the repo still gets the API key)."""
+    env_file = next((d / ".env" for d in (base_dir, base_dir.parent, _PROJECT_ROOT)
+                     if (d / ".env").exists()), None)
+    if env_file is not None:
         with open(env_file) as f:
             for line in f:
                 line = line.strip()

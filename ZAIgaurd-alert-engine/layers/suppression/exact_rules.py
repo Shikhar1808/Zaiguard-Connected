@@ -47,7 +47,9 @@ Rules have an optional expires_at timestamp:
                 configurable from the dashboard)
 
 The query filters out expired rules so we never suppress on a rule
-the operator intended to be temporary.
+the operator intended to be temporary. It uses the database clock, the
+same one the dashboard's "expire now" uses, so a rule ends at once even if
+this machine's clock is behind the database's.
 
 QUERY PERFORMANCE
 -----------------
@@ -120,7 +122,6 @@ async def run_exact_rule_check(
     -------
     ExactRuleResult with suppressed=True if any rule matched.
     """
-    now = datetime.now(timezone.utc)
     pipeline_str = event.pipeline.value
     hour = event.hour_of_day
     # day_of_week: 0=Monday...6=Sunday (Python convention)
@@ -154,7 +155,7 @@ async def run_exact_rule_check(
               )
           AND (
                 expires_at IS NULL
-                OR expires_at > :now
+                OR expires_at > clock_timestamp()
               )
         LIMIT 1
     """)
@@ -166,7 +167,6 @@ async def run_exact_rule_check(
             "pipeline":  pipeline_str,
             "hour":      hour,
             "day_bit":   day_bit,
-            "now":       now,
         },
     )
 

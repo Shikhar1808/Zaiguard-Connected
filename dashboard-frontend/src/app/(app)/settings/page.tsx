@@ -22,7 +22,8 @@ function useSave<T>(fn: (v: T) => Promise<unknown>) {
   const qc = useQueryClient();
   const [done, setDone] = useState(false);
   const m = useMutation({ mutationFn: fn, onSuccess: () => { setDone(true); qc.invalidateQueries({ queryKey: ["settings"] });
-    qc.invalidateQueries({ queryKey: ["analytics"] }); setTimeout(() => setDone(false), 4000); } });
+    qc.invalidateQueries({ queryKey: ["analytics"] }); setTimeout(() => setDone(false), 4000); },
+    onError: () => qc.invalidateQueries({ queryKey: ["settings"] }) });   // show what did get saved
   return { ...m, done };
 }
 
@@ -31,9 +32,18 @@ function PipelineCard({ p, editable, preset }: { p: PipelineSettings; editable: 
                                sim: p.similarity_threshold ?? 0.9 });
   const [tiers, setTiers] = useState(p.tiers.length ? p.tiers : [{ min_confidence: p.base_threshold, tier: "MEDIUM" as Tier }]);
   const save = useSave(async () => {
-    await api.putThresholds([{ pipeline: p.pipeline, base_threshold: f.base, dedup_ttl_seconds: f.ttl, escalation_delta: f.delta }]);
-    await api.putSimilarity([{ pipeline: p.pipeline, similarity_threshold: f.sim }]);
-    await api.putTiers(p.pipeline, [...tiers].sort((a, b) => b.min_confidence - a.min_confidence));
+    // Three requests: if one fails, say which, and what is already live.
+    const steps: [string, () => Promise<unknown>][] = [
+      ["thresholds", () => api.putThresholds([{ pipeline: p.pipeline, base_threshold: f.base, dedup_ttl_seconds: f.ttl, escalation_delta: f.delta }])],
+      ["similarity", () => api.putSimilarity([{ pipeline: p.pipeline, similarity_threshold: f.sim }])],
+      ["tiers", () => api.putTiers(p.pipeline, [...tiers].sort((a, b) => b.min_confidence - a.min_confidence))],
+    ];
+    const saved: string[] = [];
+    for (const [name, run] of steps) {
+      try { await run(); saved.push(name); } catch (e) {
+        throw new Error(`${name} not saved: ${(e as Error).message}` + (saved.length ? ` — already saved and live: ${saved.join(", ")}` : ""));
+      }
+    }
   });
   const dirty = f.base !== p.base_threshold || f.ttl !== p.dedup_ttl_seconds || f.delta !== p.escalation_delta ||
     f.sim !== (p.similarity_threshold ?? 0.9) || JSON.stringify(tiers) !== JSON.stringify(p.tiers);

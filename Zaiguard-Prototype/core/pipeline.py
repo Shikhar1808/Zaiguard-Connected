@@ -19,7 +19,7 @@ from __future__ import annotations
 import threading
 import time
 
-from classifiers.registry import build_classifiers
+from classifiers.registry import REGISTRY, build_classifiers, is_enabled
 from core.config_loader import AppConfig
 from core.logger import log
 from core.queue_bus import QueueBus
@@ -49,6 +49,16 @@ class Pipeline:
         ev  = self.stop_event
         bus = self.bus
 
+        sample_fps = cfg.sample_fps_by_camera()
+        for cam in cfg.cameras:
+            # These count frames or measure movement per frame, so fewer frames changes their results.
+            affected = [n for n in ("violence", "dog_attack", "road_accident")
+                        if is_enabled(REGISTRY[n], cfg) and cfg.detects(cam.camera_id, n)]
+            if cam.enabled and affected and sample_fps[cam.camera_id] < cfg.thresholds.motion_sample_fps:
+                log.warning("[{}] AI frame rate {} fps (sample_fps/fps_cap) is below motion_sample_fps={} — results may change for {}; "
+                            "test at this rate or remove them from `detect:`", cam.camera_id,
+                            sample_fps[cam.camera_id], cfg.thresholds.motion_sample_fps, affected)
+
         # Evidence (snapshots/clips) + live camera status for the dashboard —
         # runs with or without the preview window.
         self.evidence = EvidenceRecorder(
@@ -64,6 +74,7 @@ class Pipeline:
             out_queue=bus.sampled_frames,
             thresholds=cfg.thresholds,
             stop_event=ev,
+            sample_fps=sample_fps,
         )
         self.backbone = BackboneInference(
             in_queue=bus.sampled_frames,
@@ -72,11 +83,14 @@ class Pipeline:
             stop_event=ev,
             preview_queue=bus.preview_frames,
             frame_sink=self.evidence.push,
+            sample_fps=sample_fps,
         )
         self.runner = ClassifierRunner(
             in_queue=bus.tracks,
             out_queue=bus.alert_candidates,
             stop_event=ev,
+            detect={c.camera_id: (set(c.detect) if c.detect is not None else None)
+                    for c in cfg.cameras},
         )
         # Every enabled classifier from classifiers/registry.py
         for clf in build_classifiers(cfg):

@@ -24,6 +24,19 @@ logger = logging.getLogger(__name__)
 NOTIFY_CHANNEL = "zaiguard_alerts"
 
 STATEMENTS: list[str] = [
+    # Older databases ran two seed files (02_seed_data.sql + seed.sql), leaving
+    # duplicate tier rows and overlapping time windows (tracker A1). Keep the
+    # first tier row per (pipeline, min_confidence) and the newest time window,
+    # then make duplicates impossible.
+    """
+    DELETE FROM tier_config a USING tier_config b
+    WHERE a.pipeline = b.pipeline AND a.min_confidence = b.min_confidence AND a.id > b.id
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tier_config ON tier_config (pipeline, min_confidence)",
+    """
+    DELETE FROM time_multiplier_config a USING time_multiplier_config b
+    WHERE b.id > a.id AND a.hour_start <= b.hour_end AND b.hour_start <= a.hour_end
+    """,
     # alert_log.description — semantic-suppression text, kept for /feedback dismissals
     "ALTER TABLE alert_log ADD COLUMN IF NOT EXISTS description TEXT",
     """

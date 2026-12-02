@@ -15,13 +15,17 @@ share exactly one event loop. This is what fixes the Windows
 "Future attached to a different loop" errors that occurred when a
 custom event_loop fixture was only partially honored by some fixtures.
 
-TEST DATA HYGIENE
------------------
-Cleans CAM_TEST_* suppression rules before/after the session so
-stale rows from crashed previous runs never contaminate future tests.
-Soft-fails silently if Postgres is unreachable -- pure-logic tests
-(schemas, thresholds, dedup, tiering) don't need a database and must
-still run cleanly without it.
+TEST DATA ISOLATION
+-------------------
+Tests write and delete rows, so they only ever use the throwaway e2e stack
+(in-memory Postgres/Qdrant, own ports), never the one in .env. Start it from
+the repo root:
+
+    docker compose -p zaiguard_e2e -f e2e_tests/docker-compose.e2e.yml up -d --wait
+
+Without it, pure-logic tests still run and database tests fail or skip; they
+never fall back to the dev stack. pytest_configure() aborts the run if the
+settings point anywhere else.
 """
 
 import asyncio
@@ -31,16 +35,36 @@ import os
 # (auth itself is covered in test_api.py). Env vars beat the .env file.
 os.environ["SITE_UTC_OFFSET_MINUTES"] = "0"
 os.environ["API_KEY"] = ""
+# Same values as e2e_tests/_env.py ENGINE_ENV. Assigned, not setdefault: a
+# POSTGRES_PORT already set in the shell must not redirect the tests.
+_TEST_STACK = {
+    "POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": "55433",
+    "POSTGRES_USER": "zaiguard", "POSTGRES_PASSWORD": "zaiguard_dev", "POSTGRES_DB": "zaiguard",
+    "REDIS_HOST": "127.0.0.1", "REDIS_PORT": "56381", "REDIS_DB": "0",
+    "QDRANT_HOST": "127.0.0.1", "QDRANT_PORT": "56333",
+}
+os.environ.update(_TEST_STACK)
+os.environ["QDRANT_COLLECTION_DISMISSED"] = "test_dismissed_alerts"
+os.environ["QDRANT_COLLECTION_CONFIRMED"] = "test_confirmed_alerts"
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
 
+def pytest_configure(config):
+    """Abort before any fixture or test can touch a store outside the test stack."""
+    from config.settings import settings
+    wrong = [k for k, v in _TEST_STACK.items() if str(getattr(settings, k.lower())) != v]
+    if wrong:
+        pytest.exit(f"Refusing to run: {', '.join(wrong)} not set to the isolated test stack", returncode=3)
+
+
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def cleanup_test_rules():
     """
-    Deletes CAM_TEST_* suppression rules before and after the session,
+    Deletes CAM_* suppression rules before and after the session (isolated
+    test stack only, see pytest_configure),
     and clears Qdrant dismissed_alerts so semantic suppression history
     from prior test runs does not affect new runs.
     Silently skips if Postgres or Qdrant is unreachable.
@@ -53,10 +77,7 @@ async def cleanup_test_rules():
         try:
             async with db_session_scope() as session:
                 await session.execute(
-                    text(
-                        "DELETE FROM suppression_rules "
-                        "WHERE camera_id LIKE 'CAM_%'"
-                    )
+                    text("DELETE FROM suppression_rules WHERE camera_id LIKE 'CAM_%'")
                 )
         except Exception:
             pass

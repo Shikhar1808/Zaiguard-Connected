@@ -19,7 +19,7 @@ Run with:
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import fakeredis.aioredis as fakeredis
@@ -521,3 +521,34 @@ class TestClearDedupKey:
         next_event = make_alert_event(confidence=0.87)
         result = await run_dedup(next_event, redis, loader)
         assert result.is_duplicate is False
+
+
+# ─────────────────────────────────────────────────────────────
+# Spooled replays (tracker A2)
+# ─────────────────────────────────────────────────────────────
+
+def _at(seconds: float, confidence: float = 0.85) -> AlertEvent:
+    e = make_alert_event(confidence=confidence)
+    raw = e.source_event.model_copy(update={"timestamp": e.source_event.timestamp + timedelta(seconds=seconds)})
+    return e.model_copy(update={"source_event": raw})
+
+
+class TestSpoolReplay:
+    """Engine down → edge spools → engine back: replay arrives, then live events."""
+
+    @pytest.mark.asyncio
+    async def test_old_replay_does_not_swallow_live_alert(self, redis, loader):   # violence TTL 45 s
+        assert (await run_dedup(_at(0), redis, loader)).is_duplicate is False      # replay, captured at T
+        assert (await run_dedup(_at(68), redis, loader)).is_duplicate is False     # live, T+68 → new incident
+        assert (await run_dedup(_at(70), redis, loader)).is_duplicate is True      # same live incident
+
+    @pytest.mark.asyncio
+    async def test_replay_older_than_live_incident_passes_without_touching_it(self, redis, loader):
+        await run_dedup(_at(100), redis, loader)                                    # live incident
+        assert (await run_dedup(_at(0), redis, loader)).is_duplicate is False      # late replay of an older one
+        assert (await run_dedup(_at(105), redis, loader)).is_duplicate is True     # live incident still deduped
+
+    @pytest.mark.asyncio
+    async def test_events_within_ttl_still_dedup(self, redis, loader):
+        await run_dedup(_at(0), redis, loader)
+        assert (await run_dedup(_at(44), redis, loader)).is_duplicate is True

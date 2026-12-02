@@ -107,12 +107,12 @@ class UnauthAccessClassifier(BaseClassifier):
 
     # ── gates ─────────────────────────────────────────────────────────────────
 
-    def _is_camera_restricted(self, camera_id: str, hour: int) -> bool:
+    def _is_camera_restricted(self, camera_id: str, hour: int, weekday: int | None = None) -> bool:
         """True = currently restricted (violation condition active)."""
         sched = self._schedules.get(camera_id)
         if sched is None:
             return False    # no schedule → unrestricted
-        return not sched.is_allowed_now(hour)
+        return not sched.is_allowed_now(hour, weekday)
 
     @staticmethod
     def _is_watched_class(track: TrackBox) -> bool:
@@ -227,7 +227,7 @@ class UnauthAccessClassifier(BaseClassifier):
         dow      = now.strftime("%A")
         dow_idx  = now.weekday()              # 0=Monday … 6=Sunday
         sum_str  = schedule.schedule_summary
-        restricted = not schedule.is_allowed_now(hour)
+        restricted = not schedule.is_allowed_now(hour, dow_idx)
 
         # Frame dimensions from packet (v1.3)
         frame_h = packet.frame_shape[0] if packet.frame_shape else 0

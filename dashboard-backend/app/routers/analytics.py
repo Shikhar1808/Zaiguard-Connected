@@ -39,14 +39,14 @@ async def has_event_log(pool: asyncpg.Pool) -> bool:
 
 
 def _alerts(tr: TimeRange, pipeline: str | None) -> Where:
-    w = Where().add("timestamp >= ?", tr.start).add("timestamp <= ?", tr.end)
+    w = Where().add("timestamp >= ?", tr.start).add("timestamp <= ?", tr.until)
     if pipeline:
         w.add("pipeline = ANY(?)", pipeline.split(","))
     return w
 
 
 def _events(tr: TimeRange, pipeline: str | None) -> Where:
-    w = Where().add("received_at >= ?", tr.start).add("received_at <= ?", tr.end)
+    w = Where().add("received_at >= ?", tr.start).add("received_at <= ?", tr.until)
     if pipeline:
         w.add("pipeline = ANY(?)", pipeline.split(","))
     return w
@@ -303,7 +303,7 @@ async def operators(tr: TimeRange = Depends(time_range), tz: str = Depends(displ
                AVG(EXTRACT(EPOCH FROM a.at - l.timestamp)) AS avg_response_s
         FROM dashboard.audit_log a JOIN alert_log l ON l.alert_id = a.target
         WHERE a.action IN ('alert.confirm','alert.dismiss') AND a.at >= $1 AND a.at <= $2
-        GROUP BY 1 ORDER BY 2 DESC""", tr.start, tr.end)
+        GROUP BY 1 ORDER BY 2 DESC""", tr.start, tr.until)
     out = []
     for r in rows(per_pipeline):
         reviewed = r["confirmed"] + r["dismissed"]
@@ -391,10 +391,10 @@ async def whatif(body: WhatIfIn, tr: TimeRange = Depends(time_range),
         return {"available": False, "pipelines": {}}
     base = {r["pipeline"]: r["base_threshold"] for r in await pool.fetch("SELECT pipeline, base_threshold FROM threshold_config")}
     zones = {r["zone_id"]: r["risk_multiplier"] for r in await pool.fetch("SELECT zone_id, risk_multiplier FROM zone_config")}
-    windows = rows(await pool.fetch("SELECT hour_start, hour_end, multiplier FROM time_multiplier_config"))
+    windows = rows(await pool.fetch("SELECT hour_start, hour_end, multiplier FROM time_multiplier_config ORDER BY id DESC"))
     events = rows(await pool.fetch(
         "SELECT pipeline, zone_id, hour_of_day, raw_confidence, outcome FROM event_log "
-        "WHERE received_at >= $1 AND received_at <= $2 LIMIT 200000", tr.start, tr.end))
+        "WHERE received_at >= $1 AND received_at <= $2 LIMIT 200000", tr.start, tr.until))
     result = simulate(events, base, zones, windows, body)
     return {"available": True, "events_considered": len(events),
             "pipelines": {p: {**v, "meta": describe(p)} for p, v in result.items()},

@@ -140,7 +140,10 @@ class ThresholdConfigLoader:
                 )
 
             # ── time_multiplier_config ──
-            result = await session.execute(select(TimeMultiplierConfigRow))
+            # Fixed order so lookups are deterministic; overlaps are cleaned at
+            # startup (db/runtime_schema.py), and if any remain the newest row wins.
+            result = await session.execute(
+                select(TimeMultiplierConfigRow).order_by(TimeMultiplierConfigRow.id.desc()))
             new_cache.time_multipliers = [
                 (row.hour_start, row.hour_end, row.multiplier)
                 for row in result.scalars().all()

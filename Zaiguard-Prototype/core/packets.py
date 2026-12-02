@@ -33,6 +33,7 @@ class FramePacket(BaseModel):
     frame_id: int
     timestamp: float        # unix epoch seconds
     frame: Any              # np.ndarray BGR uint8 H×W×3
+    motion_score: float = 0.0   # mean abs grey-level change vs previous frame (FrameSampler)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

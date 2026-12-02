@@ -106,13 +106,11 @@ class ViolenceClassifier(BaseClassifier):
         mean_path: str,
         std_path: str,
         camera_labels: dict[str, str] | None = None,
-        cameras: list[str] | None = None,
     ) -> None:
         super().__init__()
         self.cfg = thresholds
         self.paths = (model_path, pose_model_path, mean_path, std_path)
         self.camera_labels = camera_labels or {}
-        self.cameras = set(cameras or [])          # empty = every camera
         self._gru = self._pose = None
         self._mean = self._std = None
         self._prev: dict[str, dict] = defaultdict(dict)                       # cam → repo prev_states
@@ -135,7 +133,7 @@ class ViolenceClassifier(BaseClassifier):
             log.warning("ViolenceClassifier disabled — missing {}", missing)
         else:
             from inference.backbone import _build_session   # GPU→CPU fallback, never raises
-            self._gru, self._pose = _build_session(model), _build_session(pose)
+            self._gru, self._pose = _build_session(model, self.cfg), _build_session(pose, self.cfg)
             self._mean = np.load(mean, allow_pickle=False).astype(np.float32)
             self._std = np.load(std, allow_pickle=False).astype(np.float32)
             if self._gru is None or self._pose is None:
@@ -144,10 +142,9 @@ class ViolenceClassifier(BaseClassifier):
         if self._gru is not None:
             self._worker = threading.Thread(target=self._run, name="ViolenceWorker", daemon=True)
             self._worker.start()
-            log.info("ViolenceClassifier ready | pose={}px p>{:.2f} run {}/{} cameras={}",
+            log.info("ViolenceClassifier ready | pose={}px p>{:.2f} run {}/{}",
                      self.cfg.violence_pose_size, self.cfg.violence_score,
-                     self.cfg.violence_min_consecutive, self.cfg.violence_history,
-                     sorted(self.cameras) or "all")
+                     self.cfg.violence_min_consecutive, self.cfg.violence_history)
         self.ready.set()
 
     def teardown(self) -> None:
@@ -158,7 +155,7 @@ class ViolenceClassifier(BaseClassifier):
     # ── pipeline thread: never blocks ─────────────────────────────────────────
 
     def classify(self, packet: TrackPacket) -> list[AlertCandidate]:
-        if self._gru is None or (self.cameras and packet.camera_id not in self.cameras):
+        if self._gru is None:
             return []
         try:
             self._inbox.put_nowait(packet)
@@ -226,11 +223,15 @@ class ViolenceClassifier(BaseClassifier):
         log.debug("[{}] violence p={:.3f} people={} run={}/{}", cam, prob, int(feat[0]), run, len(hist))
 
         last = self._last_alert.get(cam)
-        if run < self.cfg.violence_min_consecutive or (
+        involved = [t for t in persons if t.track_id in frame_dict]
+        # No matched person in this frame → wait for one (history is kept), so an
+        # alert always names who is involved and has a real bbox.
+        # Below violence_min_confidence the deduplicator drops it anyway — don't
+        # start the cooldown for an alert nobody will see.
+        if run < self.cfg.violence_min_consecutive or not involved or prob < self.cfg.violence_min_confidence or (
                 last is not None and time.time() - last < self.cfg.violence_cooldown_s):
             return None
         self._last_alert[cam] = time.time()
-        involved = [t for t in persons if t.track_id in frame_dict]
         return self._build_alert(packet, prob, involved, list(hist), run)
 
     # ── alert construction ────────────────────────────────────────────────────
@@ -239,11 +240,8 @@ class ViolenceClassifier(BaseClassifier):
         cam = packet.camera_id
         now = datetime.now()
         H, W = packet.frame.shape[:2]
-        if involved:
-            bbox = [min(t.bbox[0] for t in involved), min(t.bbox[1] for t in involved),
-                    max(t.bbox[2] for t in involved), max(t.bbox[3] for t in involved)]
-        else:
-            bbox = [0, 0, W, H]
+        bbox = [min(t.bbox[0] for t in involved), min(t.bbox[1] for t in involved),
+                max(t.bbox[2] for t in involved), max(t.bbox[3] for t in involved)]
         bw, bh = max(bbox[2] - bbox[0], 1), max(bbox[3] - bbox[1], 1)
         cx, cy = (bbox[0] + bbox[2]) // 2, (bbox[1] + bbox[3]) // 2
         severity = "critical" if prob >= 0.90 else "high" if prob >= 0.75 else "medium"

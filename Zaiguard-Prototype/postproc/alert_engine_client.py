@@ -48,6 +48,9 @@ class AlertEngineClient:
         self._spool = Path(spool_path) if spool_path else None
         self._q: queue.Queue = queue.Queue(maxsize=1000)
         self._worker: threading.Thread | None = None
+        if not api_key:
+            log.warning("AlertEngineClient: no ALERT_ENGINE_API_KEY set — the engine will answer 401 "
+                        "and alerts will pile up in the spool (set it in .env)")
         log.info("AlertEngineClient initialized | url={} timeout={}s auth={} spool={}",
                  self._url, timeout, bool(api_key), self._spool)
 

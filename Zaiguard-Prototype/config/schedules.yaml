@@ -24,8 +24,11 @@
 #
 # Day-of-week filtering
 # ─────────────────────
-# Not yet in the model — handle it by tightening allowed hours instead.
-# Full weekday/weekend support is a planned ThresholdConfig extension.
+#   days: [mon, tue, wed, thu, fri]   optional per window; missing = every day
+# An overnight window belongs to the day it starts: start 22, end 6, days [fri]
+# covers Friday 22:00 → Saturday 06:00.
+# Cameras that list unauth_access in cameras.yaml `detect:` but have no entry
+# here are always restricted.
 
 # schedules:
 
@@ -35,7 +38,8 @@
 #     allowed:
 #       - start: 8
 #         end: 20
-#         label: Business hours
+#         days: [mon, tue, wed, thu, fri]
+#         label: Business hours (weekdays; weekends always restricted)
 
 #   - camera_id: cam_02
 #     label: Server room
@@ -73,7 +77,7 @@
   #       label: Afternoon shift
 
 schedules:
-  - camera_id: cam_01
+  - camera_id: cam_unauth
     label: Webcam test
     restricted: true
     allowed:

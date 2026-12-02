@@ -102,6 +102,7 @@ def start_server(
     min_fit_clients: int = 2,
     min_available_clients: int = 2,
     checkpoint_dir: str = "checkpoints",
+    prototype_export_path: str = "Zaiguard-Prototype/models/fl/canine_threat_head.pt",
 ) -> None:
     """Start the Flower FedAvg Server."""
     server_address = f"{host}:{port}"
@@ -120,6 +121,7 @@ def start_server(
 
     strategy = SaveModelStrategy(
         checkpoint_dir=checkpoint_dir,
+        prototype_export_path=prototype_export_path,
         fraction_fit=1.0,
         fraction_evaluate=1.0,
         min_fit_clients=min_fit_clients,

@@ -52,6 +52,12 @@ def evidence_paths(alert_id: str, timestamp: float, clip_format: str) -> tuple[s
     return f"{base}/snapshot.jpg", clip
 
 
+def playback_fps(timestamps: list[float], default: float) -> float:
+    """Frame rate that makes the clip last as long as the event really did."""
+    span = timestamps[-1] - timestamps[0] if len(timestamps) > 1 else 0.0
+    return min(max((len(timestamps) - 1) / span, 1.0), 30.0) if span > 0 else default
+
+
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -79,11 +85,12 @@ class EvidenceRecorder(threading.Thread):
         self.clip_format = th.clip_format
         self.snap_q, self.clip_q = th.snapshot_jpeg_quality, th.clip_jpeg_quality
         self.cameras = {c.camera_id: c for c in config.cameras if c.enabled}
-        self.schedules = {s.camera_id: s for s in config.schedules}
+        self.schedules = {s.camera_id: s for s in config.unauth_schedules()}
 
         n = int(self.clip_fps * (self.pre_s + self.post_s + 2))
         self._lock = threading.Lock()
         self._buffers: dict[str, deque] = defaultdict(lambda: deque(maxlen=n))
+        self._next_clip_ts: dict[str, float] = defaultdict(float)
         self._last: dict[str, TrackPacket] = {}
         self._last_at: dict[str, float] = {}
         self._frame_times: dict[str, deque] = defaultdict(lambda: deque(maxlen=30))
@@ -98,15 +105,18 @@ class EvidenceRecorder(threading.Thread):
             self._last[cam] = packet
             self._last_at[cam] = time.time()
             self._frame_times[cam].append(packet.timestamp)
-            buf = self._buffers[cam]
-            if not buf or packet.timestamp - buf[-1][0] >= 1.0 / self.clip_fps:
-                buf.append((packet.timestamp, packet))
+            # Fixed slots, like FrameSampler: with a minimum gap, a frame arriving a
+            # few ms early was skipped, so 5 fps cameras kept only 3-4 fps.
+            due, interval = self._next_clip_ts[cam], 1.0 / self.clip_fps
+            if packet.timestamp >= due:
+                self._buffers[cam].append((packet.timestamp, packet))
+                self._next_clip_ts[cam] = max(due + interval, packet.timestamp - interval)
 
     # ── helpers ───────────────────────────────────────────────────────────────
 
     def restricted_now(self, cam: str) -> bool:
         s = self.schedules.get(cam)
-        return bool(s and s.restricted and not s.is_allowed_now(datetime.now().hour))
+        return bool(s and s.restricted and not s.is_allowed_now(datetime.now().hour, datetime.now().weekday()))
 
     def _save_snapshot(self, alert: ConfirmedAlert) -> None:
         with self._lock:
@@ -136,10 +146,11 @@ class EvidenceRecorder(threading.Thread):
         if self.clip_format in ("webm", "mp4"):
             fourcc = "VP80" if self.clip_format == "webm" else "avc1"
             h, w = frames[0].frame.shape[:2]
+            fps = playback_fps([p.timestamp for p in frames], self.clip_fps)
             tmp = target.with_name("partial_" + target.name)
-            writer = cv2.VideoWriter(str(tmp), cv2.VideoWriter_fourcc(*fourcc), self.clip_fps, (w, h))
+            writer = cv2.VideoWriter(str(tmp), cv2.VideoWriter_fourcc(*fourcc), fps, (w, h))
             if not writer.isOpened() and self.clip_format == "mp4":
-                writer = cv2.VideoWriter(str(tmp), cv2.VideoWriter_fourcc(*"mp4v"), self.clip_fps, (w, h))
+                writer = cv2.VideoWriter(str(tmp), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
             for p in frames:
                 writer.write(annotate(p, restricted))
             writer.release()

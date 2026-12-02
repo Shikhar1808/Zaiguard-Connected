@@ -6,7 +6,8 @@ run_system.py does (cwd = FL-Project) and checks:
   - all rounds aggregate and the processes exit cleanly
   - a global checkpoint is written per round
   - the live_buffer client trains on the prototype's fl_features.jsonl
-  - the global model is exported into Zaiguard-Prototype/models/fl/
+  - the global model is exported (to a temp path; the real edge model in
+    Zaiguard-Prototype/models/fl/ must stay untouched)
   - the Laptop-2 export package is complete and runnable
 
 Runs in the FL-Project venv.
@@ -14,6 +15,7 @@ Runs in the FL-Project venv.
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -28,8 +30,11 @@ from _env import FL_DIR, PROTO_DIR
 PORT = 18080
 ROUNDS = 2
 PROTO_BUFFER = PROTO_DIR / "outputs" / "fl_features.jsonl"
-PROTO_EXPORT = PROTO_DIR / "models" / "fl" / "canine_threat_head.pt"
-STRAY_DIR = FL_DIR / "Zaiguard-Prototype"   # where cwd-relative paths would land
+REAL_MODEL = PROTO_DIR / "models" / "fl" / "canine_threat_head.pt"
+
+
+def _real_model_hash() -> str | None:
+    return hashlib.sha256(REAL_MODEL.read_bytes()).hexdigest() if REAL_MODEL.exists() else None
 
 
 def _spawn(args: list[str], log: Path) -> subprocess.Popen:
@@ -42,10 +47,10 @@ def _spawn(args: list[str], log: Path) -> subprocess.Popen:
 @pytest.fixture(scope="module")
 def federation(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("fl")
-    stray_existed = STRAY_DIR.exists()
-    t0 = time.time()
+    real_before = _real_model_hash()
     server = _spawn(["run_fl_server.py", "--port", str(PORT), "--rounds", str(ROUNDS),
-                     "--min-clients", "2", "--checkpoints", str(tmp / "ckpt")],
+                     "--min-clients", "2", "--checkpoints", str(tmp / "ckpt"),
+                     "--export-path", str(tmp / "export" / "canine_threat_head.pt")],
                     tmp / "server.log")
     time.sleep(6)
     c1 = _spawn(["run_fl_client.py", "--server", f"127.0.0.1:{PORT}",
@@ -63,10 +68,8 @@ def federation(tmp_path_factory):
                 p.kill()
     logs = {n: (tmp / f"{n}.log").read_text(encoding="utf-8", errors="replace")
             for n in ("server", "client_mimic", "client_live")}
-    yield {"tmp": tmp, "t0": t0, "logs": logs,
+    yield {"tmp": tmp, "real_before": real_before, "logs": logs,
            "rc": {"server": server.returncode, "c1": c1.returncode, "c2": c2.returncode}}
-    if not stray_existed and STRAY_DIR.exists():
-        shutil.rmtree(STRAY_DIR, ignore_errors=True)
 
 
 def test_federation_completes_all_rounds(federation):
@@ -102,27 +105,27 @@ def test_live_buffer_client_uses_prototype_features(federation):
     )
 
 
-def test_global_model_exported_to_prototype(federation):
-    assert PROTO_EXPORT.exists() and PROTO_EXPORT.stat().st_mtime >= federation["t0"], (
-        f"global model not exported to {PROTO_EXPORT}; "
-        f"stray copy under FL-Project: {STRAY_DIR.exists()}"
-    )
+def test_global_model_exported_without_touching_the_real_one(federation):
+    # The default path is covered by FL-Project/tests/test_fl.py, without writing to it.
+    assert (federation["tmp"] / "export" / "canine_threat_head.pt").exists()
+    assert _real_model_hash() == federation["real_before"], f"{REAL_MODEL} was changed by the test"
 
 
 def test_laptop_export_package_is_complete_and_runnable(tmp_path):
-    zip_path = FL_DIR / "zaiguard_fl_client_node.zip"
-    existed = zip_path.exists()
-    proc = subprocess.run([sys.executable, "export_laptop_package.py"], cwd=FL_DIR,
+    # The script writes next to itself (and deletes its helper files), so run a
+    # copy: the user's own zip in FL-Project/ must never be replaced.
+    src = tmp_path / "FL-Project"
+    src.mkdir()
+    for name in ("export_laptop_package.py", "run_fl_client.py"):
+        shutil.copy(FL_DIR / name, src)
+    for name in ("configs", "src"):
+        shutil.copytree(FL_DIR / name, src / name, ignore=shutil.ignore_patterns("__pycache__"))
+    proc = subprocess.run([sys.executable, "export_laptop_package.py"], cwd=src,
                           capture_output=True, text=True)
-    try:
-        assert proc.returncode == 0, proc.stderr
-        assert "not found" not in proc.stdout, proc.stdout
-        with zipfile.ZipFile(zip_path) as zf:
-            zf.extractall(tmp_path)
-        node = tmp_path / "zaiguard_fl_client"
-        r = subprocess.run([sys.executable, "run_fl_client.py", "--help"], cwd=node,
-                           capture_output=True, text=True)
-        assert r.returncode == 0, r.stderr[-2000:]
-    finally:
-        if not existed and zip_path.exists():
-            zip_path.unlink()
+    assert proc.returncode == 0, proc.stderr
+    assert "not found" not in proc.stdout, proc.stdout
+    with zipfile.ZipFile(src / "zaiguard_fl_client_node.zip") as zf:
+        zf.extractall(tmp_path)
+    r = subprocess.run([sys.executable, "run_fl_client.py", "--help"],
+                       cwd=tmp_path / "zaiguard_fl_client", capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-2000:]

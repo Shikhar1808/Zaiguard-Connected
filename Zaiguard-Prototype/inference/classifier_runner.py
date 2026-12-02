@@ -22,6 +22,7 @@ class ClassifierRunner(threading.Thread):
         in_queue: queue.Queue,
         out_queue: queue.Queue,
         stop_event: threading.Event,
+        detect: dict[str, set[str] | None] | None = None,
     ) -> None:
         super().__init__(name="classifier-runner", daemon=True)
         self.in_queue    = in_queue
@@ -29,6 +30,8 @@ class ClassifierRunner(threading.Thread):
         self.stop_event  = stop_event
         self._classifiers: list[BaseClassifier] = []
         self._n = 0
+        # camera_id → classifiers allowed there (cameras.yaml `detect:`); None/missing = all
+        self._detect = detect or {}
 
     def register(self, clf: BaseClassifier) -> None:
         clf.setup()
@@ -47,7 +50,10 @@ class ClassifierRunner(threading.Thread):
 
             self._n += 1
 
+            allowed = self._detect.get(packet.camera_id)
             for clf in self._classifiers:
+                if allowed is not None and clf.event_type not in allowed:
+                    continue
                 try:
                     alerts = clf.classify(packet)
                 except Exception as exc:

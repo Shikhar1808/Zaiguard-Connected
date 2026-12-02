@@ -21,15 +21,33 @@
 #   - Keep cam_01/cam_02 pointing at MediaMTX (video files)
 #   - Set cam_03 to your phone's RTSP URL directly
 
-cameras:
-  # ── Laptop Camera ──────────────────────────────────────────────────────────
-  - camera_id: cam_01
-    label: "Laptop Camera"
-    source: "${CAM_01_SOURCE:device:0}"
-    enabled: true
-    fps_cap: 25
-    width: 1280
-    height: 720
+# Per-camera detections
+# ──────────────────────
+#   detect: [unauth_access, dog_attack, violence, road_accident]   any subset
+#   key missing → every enabled classifier runs on the camera
+#   detect: []  → preview / recording only
+# A classifier must also be enabled in thresholds.yaml (extensions.classifiers).
+# unauth_access on a camera with no schedules.yaml entry = always restricted.
+# Swap detections between cameras by editing these lists and restarting.
+#
+# Per-camera AI frame rate (how many cameras one PC can handle)
+# ────────────────────────────────────────────────────────────
+#   sample_fps: 5      frames per second sent to the AI models
+#   key missing → thresholds.yaml motion_sample_fps
+# All cameras share one YOLO thread, so keep the TOTAL of all cameras below what
+# the PC can process. Only lower it on cameras running unauth_access alone:
+# violence, dog_attack and road_accident depend on the frame rate.
+
+# cameras:
+#   # ── Laptop Camera ──────────────────────────────────────────────────────────
+#   - camera_id: cam_01
+#     label: "Laptop Camera"
+#     source: "${CAM_01_SOURCE:device:0}"
+#     enabled: true
+#     fps_cap: 25
+#     width: 1280
+#     height: 720
+    # detect: [unauth_access, violence]   # uncomment to limit this camera
 
   # ── Local Video Loops ──────────────────────────────────────────────────────
   # - camera_id: cam_02
@@ -49,13 +67,14 @@ cameras:
   #   height: 720
 
   # ── Phone Camera ───────────────────────────────────────────────────────────
-  - camera_id: phone_01
-    label: "Phone camera"
-    source: "${PHONE_CAM_SOURCE:http://ip-port/video}"
-    enabled: true                # needs PHONE_CAM_SOURCE in .env, else shows NO INPUT
-    fps_cap: 15
-    width: 1280
-    height: 720
+  # - camera_id: phone_01
+  #   label: "Phone camera"
+  #   source: "${PHONE_CAM_SOURCE:http://ip-port/video}"
+  #   enabled: true                # needs PHONE_CAM_SOURCE in .env, else shows NO INPUT
+  #   fps_cap: 15
+  #   width: 1280
+  #   height: 720
+    # detect: [dog_attack]
 
   # - camera_id: phone_02
   #   label: "Phone camera (iOS)"
@@ -79,3 +98,55 @@ cameras:
   #   fps_cap: 25
   #   width: 1920
   #   height: 1080
+
+
+  cameras:
+  - camera_id: cam_unauth
+    label: "Entrance - unauth"
+    source: "recordings/entrance.mp4"
+    enabled: true
+    fps_cap: 25
+    width: 1280
+    height: 720
+    sample_fps: 5
+    detect: [unauth_access]
+
+  - camera_id: cam_dog
+    label: "Parking - dog"
+    source: "recordings/parking.mp4"
+    enabled: true
+    fps_cap: 25
+    width: 1280
+    height: 720
+    sample_fps: 5
+    detect: [dog_attack]
+
+  - camera_id: cam_violence
+    label: "Server room - violence"
+    source: "recordings/violence.mp4"
+    enabled: true
+    fps_cap: 25
+    width: 1920
+    height: 1080
+    sample_fps: 15            # violence depends on frame rate
+    detect: [violence]
+
+  - camera_id: cam_violence2
+    label: "Server room - violence"
+    source: "recordings/nonviolence.mp4"
+    enabled: true
+    fps_cap: 25
+    width: 1920
+    height: 1080
+    sample_fps: 15            # violence depends on frame rate
+    detect: [violence]
+
+  - camera_id: cam_road
+    label: "Road - accident"
+    source: "recordings/road.mp4"   # add a road clip with vehicles
+    enabled: true
+    fps_cap: 25
+    width: 1280
+    height: 720
+    sample_fps: 15
+    detect: [road_accident]

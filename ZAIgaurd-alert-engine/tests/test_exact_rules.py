@@ -33,6 +33,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import text
 import pytest_asyncio
 
 from config.database import db_session_scope
@@ -463,10 +464,31 @@ class TestRuleExpiry:
 
         assert result.suppressed is False
 
-    async def test_just_expired_rule_does_not_suppress(self):
-        """Rule expired 1 second ago — boundary case."""
-        expires = datetime.now(timezone.utc) - timedelta(seconds=1)
+    async def test_expiry_ignores_this_machines_clock(self, monkeypatch):
+        """Host clock an hour behind the database: an expired rule must still be off."""
+        import layers.suppression.exact_rules as er
+
+        class SlowClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) - timedelta(hours=1)
+
         async with db_session_scope() as session:
+            db_now = (await session.execute(text("SELECT clock_timestamp()"))).scalar_one()
+            rule_id = await insert_rule(session, expires_at=db_now - timedelta(minutes=10))
+
+        monkeypatch.setattr(er, "datetime", SlowClock)
+        async with db_session_scope() as session:
+            result = await run_exact_rule_check(make_alert_event(), session)
+            await delete_rule(session, rule_id)
+
+        assert result.suppressed is False
+
+    async def test_just_expired_rule_does_not_suppress(self):
+        """Rule expired 1 second ago (database clock) — boundary case."""
+        async with db_session_scope() as session:
+            db_now = (await session.execute(text("SELECT clock_timestamp()"))).scalar_one()
+            expires = db_now - timedelta(seconds=1)
             rule_id = await insert_rule(session, expires_at=expires)
 
         event = make_alert_event()

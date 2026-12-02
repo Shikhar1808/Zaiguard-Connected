@@ -6,8 +6,8 @@ with status for every item is `remainingShikhar.md`.
 
 > **Current state (30 Nov 2026):** `unauth_access`, `dog_attack` and `violence`
 > run end-to-end (ingestion → backbone → classifiers → deduplicator → alerter →
-> Alert Engine). `road_accident` is integrated but switched off (see §5.4).
-> **Section 0 lists problems found in testing — fix those before tuning anything.**
+> Alert Engine). `road_accident` has a crash trigger now but stays off until
+> tuned (see §5.4). Section 0 lists what was fixed in testing.
 
 ---
 
@@ -26,134 +26,32 @@ with status for every item is `remainingShikhar.md`.
 
 ## 0. Priority Fixes Found in Testing (Nov 2026)
 
-Found while testing the violence integration on the upstream sample videos.
-Order: **0.1 → 0.2 → 0.3 → 0.4 → 0.5**. Run `.venv/Scripts/python -m pytest -q tests/`
-after each (69 passing before). Tracker IDs: N1, N4, N2, N5, N3.
+**0.1–0.5 are done** (branch `fixes-high-medium`, 30 Nov 2026). What changed, so
+nobody re-does it:
 
-### 0.1 GPU is never used (tracker N1)
+| Tracker | Fix | Where |
+|---|---|---|
+| N1 GPU | `onnxruntime-gpu[cuda,cudnn]` only (CPU wheel removed); CUDA/cuDNN come as pip wheels, loaded with `ort.preload_dlls()`. A CPU fallback logs a WARNING. | `pyproject.toml`, `inference/backbone.py::_build_session` |
+| N4 threads | Every session: `allow_spinning=0`, `intra_op_num_threads = onnx_intra_threads` (4), `inter_op_num_threads=1`. | `_session_options()` |
+| N2 colour | `_preprocess` converts BGR → RGB (test: red lands in channel 0). | `inference/backbone.py` |
+| N5 empty alert | Violence fires only on a frame with ≥1 matched person; history is kept meanwhile. | `classifiers/violence.py::process` |
+| N3 per camera | `detect: [...]` per camera in `cameras.yaml`; missing = all, `[]` = none, typo = startup error. unauth on a camera without schedule = always restricted. The per-classifier `cameras:` lists are gone. | `core/config_loader.py`, `inference/classifier_runner.py`, `core/pipeline.py` |
 
-**Problem:** The laptop has an RTX 3050, but ONNX Runtime only reports
-`['AzureExecutionProvider', 'CPUExecutionProvider']`, so every model runs on
-the CPU (CPU ~95 %, GPU 0 %). `pyproject.toml` lists both `onnxruntime` and
-`onnxruntime-gpu`; both install into the same `onnxruntime/` folder and the CPU
-wheel overwrote the GPU one. The CUDA 12 / cuDNN 9 DLLs are also missing.
-`_build_session` falls back to CPU without saying so.
+Install on a new machine: `uv pip install --python .venv/Scripts/python.exe -e .`
+(needs an NVIDIA driver for CUDA 13; without one everything still runs on CPU).
 
-**Fix:**
-```toml
-# pyproject.toml — remove "onnxruntime>=1.17", keep only:
-"onnxruntime-gpu[cuda,cudnn]>=1.24.3",   # pulls NVIDIA CUDA/cuDNN as pip wheels
-```
-```bash
-# uv run is broken on this machine → target the venv directly
-uv pip uninstall --python .venv/Scripts/python onnxruntime onnxruntime-gpu
-uv pip install   --python .venv/Scripts/python "onnxruntime-gpu[cuda,cudnn]>=1.24.3"
-```
-```python
-# inference/backbone.py — _build_session(), before creating the CUDA session
-if hasattr(ort, "preload_dlls"):
-    ort.preload_dlls()                       # finds the pip-installed CUDA/cuDNN DLLs
-...
-log.info("ONNX session {} → {}", model_path, sess.get_providers()[0])   # make CPU fallback visible
-```
-**Check:** `CUDAExecutionProvider` is listed; every session logs CUDA; pose
-(yolo11s-pose, 640) drops from ~65–100 ms to ~10 ms. Don't reinstall while a
-test or benchmark is running.
+### 0.5b Multi-camera speed (1 Dec 2026, tracker E13)
 
-### 0.2 ONNX sessions fight over CPU threads (tracker N4)
-
-**Problem:** Each session uses default `SessionOptions`, so the backbone, pose
-and GRU sessions each start a full spinning thread pool. Pose+GRU took
-**511 ms** per frame next to the backbone, vs **71 ms** with spinning off. Live,
-the violence worker fell ~4 s behind and dropped frames.
-
-**Fix (still needed after 0.1 — it's the CPU fallback path):**
-```python
-# inference/backbone.py — _build_session()
-so = ort.SessionOptions()
-so.add_session_config_entry("session.intra_op.allow_spinning", "0")
-so.intra_op_num_threads = 4                  # optional cap; tune on the target machine
-sess = ort.InferenceSession(model_path, sess_options=so, providers=...)   # both CUDA and CPU branches
-```
-**Check:** `ViolenceClassifier.process()` p50 on CPU at 640 px ≈ 100 ms; a 45 s
-live run on a sample video logs no "frames dropped".
-
-### 0.3 Backbone feeds BGR instead of RGB (tracker N2)
-
-**Problem:** OpenCV frames are BGR; YOLOv8n expects RGB. `_preprocess` in
-`inference/backbone.py` never converts, so persons are missed — found in 0 % of
-`nonviolence.mp4` frames (93 % after converting) and 33 % of `violence.mp4`
-(59 %). This weakens **every** classifier: unauth, dog and violence (violence
-only runs pose when the backbone sees a person).
-
-**Fix (1 line + a test):**
-```python
-def _preprocess(frame, size):
-    H, W = frame.shape[:2]
-    resized = cv2.cvtColor(cv2.resize(frame, size), cv2.COLOR_BGR2RGB)
-    ...
-```
-Test: a pure-red BGR frame must reach the model with red in channel 0.
-Later (measure first): `_preprocess` stretches the frame; ultralytics
-letterboxes with grey padding (see `letterbox()` in `classifiers/violence.py`).
-
-**Check:** re-run the 3 sample videos — more people found, and re-check
-`nonviolence.mp4` for false violence alerts (the upstream model itself raises
-one there).
-
-### 0.4 Violence alert can fire with nobody in it (tracker N5)
-
-**Problem:** `ViolenceClassifier.process()` fires on window history alone. If
-the current frame has no matched person, the alert has `involved_ids=[]` and a
-full-frame box (seen live: p=0.70, people=0).
-
-**Fix:** keep scoring windows, but only fire on a frame with ≥1 matched person:
-```python
-# classifiers/violence.py — process(), before the cooldown check
-if run < self.cfg.violence_min_consecutive or not frame_dict:
-    return None
-```
-Test: a window history at run ≥ 4 with no persons in the frame → no alert.
-
-### 0.5 Choose detections per camera (tracker N3, demo)
-
-**Problem:** Each classifier picks cameras differently — unauth via
-`schedules.yaml` (all entries commented out, so it fires nowhere), violence /
-road_accident via `extensions.classifiers.<name>.cameras`, dog_attack always on
-every camera. The demo needs "unauth on cam 2, dog on cam 1" by editing one list.
-
-**Design:**
-```yaml
-# config/cameras.yaml
-cameras:
-  - camera_id: cam_01
-    detect: [dog_attack]
-  - camera_id: phone_01
-    detect: [unauth_access, violence]
-```
-- `detect` missing → all enabled classifiers; `detect: []` → preview only.
-- Allowed: `unauth_access`, `dog_attack`, `violence`, `road_accident`; a typo
-  fails at startup (validator on `CameraConfig`).
-- Listing `unauth_access` without a `schedules.yaml` entry → always restricted
-  (any person alerts); a schedule entry wins if present.
-- `extensions.classifiers.<name>.enabled` still decides whether the model loads.
-
-**Steps:**
-1. `core/config_loader.py`: `CameraConfig.detect: list[str] | None = None` + validator.
-2. `inference/classifier_runner.py`: take `detect: dict[str, set[str] | None]`; in the
-   loop skip a classifier whose `event_type` isn't in that camera's set.
-3. `core/pipeline.py`: build the map from `cfg.cameras`; add
-   `CameraSchedule(camera_id=..., restricted=True, allowed=[])` for cameras that
-   list unauth without a schedule.
-4. Remove the per-classifier `cameras` filter from `violence.py`, `road_accident.py`,
-   `thresholds.yaml` and `pipeline.py`.
-5. Tests: routing, typo rejected, unauth-without-schedule fires, no `detect` = all.
+Measured limits, per-camera `sample_fps`, running on several PCs, and the options
+tested but not used (batching, FP16, TensorRT, GPU decoding) are in
+`docs/MULTI_CAMERA.md`. If more speed is needed, try TensorRT or a faster
+violence worker next, and check accuracy on real footage.
 
 ### 0.6 Issues from the pre-`main` evaluation (30 Nov 2026)
 
 Tracked in `remainingShikhar.md` section **E** (E1–E10) with evidence and fixes.
-Most urgent for a demo: **E1** (Settings save fails on duplicate `tier_config`
-rows — fix A1 first) and **E4** (CPU saturation — do §0.1 + §0.2).
+E1 (duplicate `tier_config`), E3 (tests touching real data) and E4 (CPU) are
+fixed; the low-priority ones (E2, E5–E10) are open.
 
 ### 0.7 Testing safety note
 
@@ -161,8 +59,13 @@ rows — fix A1 first) and **E4** (CPU saturation — do §0.1 + §0.2).
 `retention_days` (30) **at every startup**, with `shutil.rmtree` (no Recycle
 Bin). A test run on 30 Nov removed 108 files from Jul/Aug that way. For test runs
 set `retention_days: 0` in the test config, or back up `outputs/` first.
-Also: the FL simulation test overwrites `models/fl/canine_threat_head.pt`, and
-the engine tests wipe the dev Qdrant `dismissed_alerts` collection (tracker E3).
+The FL simulation test now exports to `tmp_path` (`run_fl_server.py --export-path`),
+and the e2e prototype runs use a temp output folder with `retention_days: 0`.
+
+Engine tests only use the throwaway e2e stack; `tests/conftest.py` forces its
+ports and aborts if the settings point anywhere else (tracker E3). From the repo root:
+`docker compose -p zaiguard_e2e -f e2e_tests/docker-compose.e2e.yml up -d --wait`, run the tests, then the same command with `down -v`.
+Never clean shared data by ID prefix: `simulate_traffic.py` uses `CAM_*` IDs too.
 
 ---
 
@@ -885,79 +788,82 @@ Port of https://github.com/aasthac26/violence-detection.
   the backbone person track it overlaps most (IoU ≥ 0.3) → 10 features
   (`classifiers/violence_features.py`, verbatim copy of upstream `features.py` —
   don't edit it) → 32-frame window → GRU → sigmoid.
-- **Fire:** 4 windows in a row with p > 0.5 among the last 8, then a 30 s
+- **Fire:** 4 windows in a row with p > 0.5 among the last 8, on a frame with
+  ≥1 matched person and p ≥ `violence_min_confidence`, then a 30 s
   per-camera cooldown. Runs in its own worker thread so pose never blocks the
   other classifiers.
 - **Config:** `violence_*` in `thresholds.yaml`;
-  `extensions.classifiers.violence` (enabled, model paths, cameras).
+  `extensions.classifiers.violence` (enabled, model paths); which cameras =
+  `detect:` in `cameras.yaml`.
 
-**Test results (upstream sample videos, CPU, every frame, pose 640):**
+**Test results (upstream sample videos, GPU, every frame, pose 640, 30 Nov after fixes):**
 
-| Video | Upstream | Ours |
-|---|---|---|
-| violence.mp4 | alert 1.13 s | alert 1.13 s (corr 0.52 — backbone misses people, §0.3) |
-| violence2.mp4 | alert 1.50 s | alert 1.13 s (corr 0.78) |
-| nonviolence.mp4 | **false alert** | no alert — but only because 0 people were found (§0.3) |
+| Video | Upstream | Ours | Person found in frames |
+|---|---|---|---|
+| violence.mp4 | alert 1.13 s | alert 1.20 s, p 0.84, mean p 0.46 | 59 % (was 33 % with the BGR bug) |
+| violence2.mp4 | alert 1.50 s | alert 1.17 s, p 0.69, mean p 0.56 | 83 % (was 100 %) |
+| nonviolence.mp4 | **false alert** | no alert (max p 0.60, 15 positive windows) | 93 % (was 0 %) |
+
+Live, 1 camera at 25 fps on GPU (1 Dec 2026): 1.2 CPU cores, 24.5 fps, no frames lost in
+90 s. The earlier 0.74 cores at ~16 fps was before the frame sampler fix. More
+setups: `docs/MULTI_CAMERA.md`.
 
 **Still to do:**
-1. §0.1–§0.4 above.
+1. Validate on our own camera footage and tune (tracker B6).
 2. **Frame rate:** trained on ~30 fps video; features are per-frame
    velocities, so skipped frames raise the score (violence2 mean p: 0.44 at
    30 fps, 0.55 at 15, 0.88 at 5). Keep `motion_sample_fps` near 25–30 and
    `motion_threshold: 0` on violence cameras, and avoid frame drops.
-3. **CPU setting until the GPU works:** `violence_pose_size: 480` gives almost
-   the same results as 640 at half the cost (pose 36 vs 65 ms); 384 starts to drift.
-4. **Tune on our own cameras:** the upstream model false-alarms on its own
-   non-violent sample. Measure on our footage, then raise `violence_score` or
-   `violence_min_consecutive` if needed.
-5. IDs come from YOLOv8n tracks, not the pose model's own tracker, so results
+3. **Machines without a GPU:** `violence_pose_size: 480` gives almost the
+   same results as 640 at half the CPU cost (pose 36 vs 65 ms); 384 starts to drift.
+4. IDs come from YOLOv8n tracks, not the pose model's own tracker, so results
    can differ slightly from upstream. Upstream repo has no stated licence;
    YOLO11 is AGPL-3.0.
 
 ### 5.3 `classifiers/dog_threat.py` — ✅ integrated (teammate, Nov 2026)
 
 Acceleration surge, aspect-ratio "thrashing" and dog–person overlap, scored
-0–100. Runs on every camera today (no camera filter — §0.5 fixes that). Its
+0–100. Runs on every camera unless `cameras.yaml` `detect:` says otherwise. Its
 federated-learning feature recording only runs when
 `extensions.federated.enabled: true` (default false). Backbone maps
 cat/horse/sheep/cow to dog (classes 15–19 → 16).
 
-### 5.4 `classifiers/road_accident.py` — integrated, **switched off**
+### 5.4 `classifiers/road_accident.py` — trigger built, **switched off until tuned**
 
-`models/crash_type_model.onnx` (ResNet18 over 32 frames, ImageNet-normalised
-224×224 RGB) outputs **5 crash types**: `0 sideswipe, 1 rear_end, 2 single,
-3 head_on, 4 t_bone`. There is **no "no crash" class**, so the model can only
-say what kind of crash happened, not whether one happened. The old score
-(1 − p[class 0]) is meaningless, so `road_accident.enabled: false`.
+`models/crash_type_model.onnx` outputs 5 crash **types** (`sideswipe, rear_end,
+single, head_on, t_bone`) and has no "no crash" class, so it can't decide
+*whether* a crash happened. Since 30 Nov the classifier works in two steps:
 
-**To turn it back on, add a crash trigger:**
-1. **Trigger from vehicle tracks (recommended):** the backbone tracks vehicles
-   (car, motorcycle, bus, truck, bicycle). Per vehicle pair: boxes overlapping
-   (IoU > 0) + a sudden speed drop (e.g. > 60 % within 0.5 s) or a track
-   stopping right after contact → "crash happened".
-2. Then run the crash model on that 32-frame clip to label the type; alert
-   confidence comes from the trigger, `crash_type` from the model.
-3. Remove `accident_negative_class` from config and code.
-4. Alternative: a separate yes/no crash model, if one becomes available.
+1. **Trigger (every frame, cheap):** per vehicle track, speed in box sizes per
+   second; `decel = 1 − speed_now / speed_before`. A frame is a hit when two
+   vehicle boxes overlap (`accident_min_iou`) and one of them braked
+   (`decel ≥ accident_score`). Only **new** contact counts (boxes that already
+   overlapped at the start of their history are traffic), speeds are medians
+   of per-step speeds, vehicles must have moved ≥ `accident_min_speed` (1.5
+   box sizes/s ≈ 25–30 km/h), and boxes cut by the frame edge are ignored.
+   Fires only once the 32-frame type clip is full. Fire on `accident_min_hits` of the last
+   `accident_window` frames. Confidence = deceleration.
+2. **Type (own worker thread):** the last 32 frames go to the crash model;
+   `extra.crash_type` = arg-max label. No model file → `crash_type: "unknown"`.
+
+**Tested 30 Nov** on 9 local clips: no alert on the 4 normal-traffic clips
+(dense traffic `normal_4251` fired before the new-contact / min-speed / edge
+rules). The 5 crash clips are top-down drone shots of the aftermath where
+yolov8n finds almost no vehicles, so they can't test the trigger — need
+ground-level footage that shows the impact.
+
+**Known limits:** a single vehicle hitting a wall/pole is missed (pair-only,
+marked `shortcut:` in code); thresholds are untuned (tracker B6) — tune on clips
+that show the impact, from the real camera angle, then set `enabled: true`.
 
 ### 5.5 Registration pattern (all classifiers)
 
-```python
-# core/pipeline.py — _build() method
-self.runner.register(UnauthAccessClassifier(cfg.schedules, cfg.thresholds))
-
-self.runner.register(DogThreatClassifier(cfg.thresholds, fl_enabled=...))
-
-# Model-based classifiers register only when enabled (see core/pipeline.py):
-vio_cfg = cfg.extensions.get("classifiers", {}).get("violence", {})
-if vio_cfg.get("enabled"):
-    self.runner.register(ViolenceClassifier(cfg.thresholds, model_path=..., pose_model_path=..., ...))
-# road_accident: same pattern
-
-# A new classifier also needs: <prefix>_min_confidence / _global_cooldown_s in
-# ThresholdConfig, its prefix in Deduplicator._PREFIX, and (if its name differs
-# from the engine's Pipeline enum) an entry in AlertEngineClient._PIPELINE_NAME.
-```
+Add one `ClassifierSpec` to `classifiers/registry.py` (event type, import path,
+engine pipeline name, default on/off, builder). `core/pipeline.py` builds every
+enabled one; `cameras.yaml` `detect:` decides where it runs (add the name to
+`DETECT_NAMES` in `core/config_loader.py`). A new classifier also needs
+`<prefix>_min_confidence` / `_global_cooldown_s` settings and, if its prefix
+differs from the event type, an entry in `Deduplicator._CONFIG_PREFIX`.
 
 ---
 

@@ -231,10 +231,13 @@ Each stage writes a log and JUnit XML to `e2e_tests/reports/`. Tests use their o
 and ports, never your development data.
 
 ### Test Suite: Alert Engine
-To verify the central 5-layer pipeline:
+To verify the central 5-layer pipeline (throwaway test databases, never your dev data):
 ```bash
+docker compose -p zaiguard_e2e -f e2e_tests/docker-compose.e2e.yml up -d --wait
 cd ZAIgaurd-alert-engine
 z_env\Scripts\pytest tests/
+cd ..
+docker compose -p zaiguard_e2e -f e2e_tests/docker-compose.e2e.yml down -v
 ```
 
 ### Test Suite: Prototype

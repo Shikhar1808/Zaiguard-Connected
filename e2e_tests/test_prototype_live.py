@@ -46,7 +46,9 @@ def live_run(tmp_path_factory):
     thresholds = yaml.safe_load((PROTO_DIR / "config" / "thresholds.yaml").read_text(encoding="utf-8"))
     thresholds["thresholds"]["backbone_model"] = str(model)
     thresholds["app"]["alert_output_dir"] = str(work / "outputs")
+    thresholds["app"]["retention_days"] = 0   # never auto-delete during a test run
     thresholds["extensions"]["alert_engine"]["url"] = ENGINE_URL
+    thresholds["extensions"]["federated"]["enabled"] = True   # FL recording is off by default
     (cfg_dir / "thresholds.yaml").write_text(yaml.safe_dump(thresholds), encoding="utf-8")
     (cfg_dir / "cameras.yaml").write_text(yaml.safe_dump({"cameras": [{
         "camera_id": CAM, "label": "E2E live video", "source": str(video),

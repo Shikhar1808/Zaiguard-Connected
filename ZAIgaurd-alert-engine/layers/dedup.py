@@ -153,10 +153,14 @@ async def run_dedup(
     ttl_seconds = loader.get_dedup_ttl(pipeline_str)
     escalation_delta = loader.get_escalation_delta(pipeline_str)
 
+    ts_key = dedup_key + ":ts"
+    event_ts = event.timestamp.timestamp()
+
     # SET NX is atomic: exactly one of two simultaneous events wins "new incident".
     created = await redis_client.set(dedup_key, str(current_conf), ex=ttl_seconds, nx=True)
 
     if created:
+        await redis_client.set(ts_key, str(event_ts), ex=ttl_seconds)
         logger.debug(
             "dedup.new_incident",
             extra={
@@ -166,6 +170,24 @@ async def run_dedup(
             },
         )
 
+        return DedupResult(
+            is_duplicate=False,
+            is_escalation=False,
+            stored_confidence=current_conf,
+            dedup_key=dedup_key,
+        )
+
+    # Event-time check: two events of the same key more than a TTL apart in
+    # capture time are different incidents, however close they arrived. This
+    # stops an old alert replayed from the edge spool from swallowing the live
+    # alert that follows it (tracker A2).
+    stored_ts = await redis_client.get(ts_key)
+    if stored_ts is not None and abs(event_ts - float(stored_ts)) > ttl_seconds:
+        if event_ts > float(stored_ts):          # newer incident takes over the key
+            await redis_client.set(dedup_key, str(current_conf), ex=ttl_seconds)
+            await redis_client.set(ts_key, str(event_ts), ex=ttl_seconds)
+        logger.info("dedup.separate_incident",
+                    extra={"dedup_key": dedup_key, "event_ts": event_ts, "stored_ts": float(stored_ts)})
         return DedupResult(
             is_duplicate=False,
             is_escalation=False,
@@ -194,6 +216,7 @@ async def run_dedup(
             time=ttl_seconds,
             value=str(current_conf),
         )
+        await redis_client.set(ts_key, str(event_ts), ex=ttl_seconds)
 
         logger.info(
             "dedup.escalation",
@@ -257,6 +280,7 @@ async def clear_dedup_key(
     """
     dedup_key = build_dedup_key(event)
     deleted = await redis_client.delete(dedup_key)
+    await redis_client.delete(dedup_key + ":ts")
 
     logger.debug(
         "dedup.key_cleared",

@@ -100,6 +100,16 @@ def test_time_range_presets_and_validation():
     assert display_tz("Asia/Kolkata") == "Asia/Kolkata"
 
 
+def test_rolling_ranges_allow_clock_skew_but_chosen_ends_are_exact():
+    for tr in (time_range("24h", None, None), time_range("24h", "2026-01-01T00:00:00Z", None)):
+        assert tr.until - tr.end == timedelta(minutes=1)
+    fixed = time_range("24h", "2026-10-15T09:00:00Z", "2026-10-15T10:00:00Z")
+    assert fixed.until == fixed.end
+    rolling = time_range("24h", None, None)
+    assert rolling.span == timedelta(hours=24)                  # span/buckets unchanged
+    assert alert_where(rolling).args[1] == rolling.until
+
+
 def test_where_builder_numbers_parameters():
     w = alert_where(None, pipeline="violence,dog_attack", tier="critical", status="pending", q="cam")
     assert w.sql().count("$") == 6 and "operator_action IS NULL" in w.sql()

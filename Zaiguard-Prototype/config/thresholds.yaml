@@ -12,6 +12,7 @@ thresholds:
   backbone_model: models/onnx/yolov8n.onnx   # temporary; switch to yolo26s.onnx (dog-tuned) once the file is shared
   backbone_input_size: [640, 640]
   backbone_conf: 0.30       # minimum detection confidence to keep a box
+  onnx_intra_threads: 4          # CPU threads per ONNX session (all sessions share the CPU)
   backbone_nms_iou: 0.45
 
   # ── motion gate ────────────────────────────────────────────────────────────
@@ -41,21 +42,20 @@ thresholds:
   # Raise to require higher certainty before persisting to disk / storage.
   unauth_min_confidence: 0.50
 
-  # ── road_accident (models/crash_type_model.onnx) ─────────────────────────────
-  # Model input: 32 frames × 3×224×224 (RGB, ImageNet-normalised) → 5 logits.
-  accident_clip_len: 32          # frames per inference (fixed by the model)
-  accident_stride: 8             # run model every N sampled frames per camera (~0.25s CPU each)
-  accident_score: 0.60           # crash prob (1 − p[no_crash]) for one inference to count as a hit
-  accident_window: 3             # recent inferences considered
-  accident_min_hits: 2           # hits within window needed to fire
+  # ── road_accident (vehicle-track trigger + models/crash_type_model.onnx) ────
+  # Trigger: two vehicle boxes touching AND one of them braking hard. Then the
+  # type model (32 frames, 224 px) names the crash: it has no "no crash" class.
+  accident_min_iou: 0.05         # vehicle boxes overlapping this much count as contact
+  accident_min_speed: 1.5        # box sizes/s before braking (~25–30 km/h for a car); slow traffic is ~0.5–1
+  accident_track_len: 16         # samples per vehicle used for speed (~0.6 s at 25 fps)
+  accident_score: 0.60           # deceleration 0..1 (1 = full stop) for a frame to count as a hit
+  accident_window: 5             # recent frames considered
+  accident_min_hits: 3           # hit frames within window needed to fire
   accident_cooldown_s: 60.0      # per-camera classifier cooldown
   accident_global_cooldown_s: 60.0
   accident_min_confidence: 0.60  # deduplicator gate
-  # Output index order of the model (label map from training). There is NO
-  # "no crash" class: the model only says WHAT KIND of crash, assuming one happened.
-  # It cannot detect a crash on its own — needs a separate trigger (tracker B1).
-  accident_class_labels: [sideswipe, rear_end, single, head_on, t_bone]
-  accident_negative_class: 0     # meaningless for this model; removed with the trigger rework
+  accident_clip_len: 32          # frames for the type model (fixed by the model)
+  accident_class_labels: [sideswipe, rear_end, single, head_on, t_bone]   # model output order
 
   # ── dog_attack / canine threat detector ────────────────────────────────────
   dog_attack_accel_threshold: 10.0      # velocity spike threshold (px/frame^2) — lunges
@@ -106,16 +106,14 @@ extensions:
     unauth_access: {enabled: true}
     dog_attack:    {enabled: true}
     road_accident:
-      enabled: false             # off: model types crashes but can't tell crash vs normal traffic (B1)
+      enabled: false             # trigger is untuned (B6) — turn on for a road camera
       model: models/crash_type_model.onnx
-      cameras: []                # camera_ids to watch; empty = all enabled cameras
     violence:
       enabled: true
       model: models/violence_gru_combined_best.onnx
       pose_model: models/yolo11s-pose.onnx
       feature_mean: models/feature_mean_combined.npy
       feature_std: models/feature_std_combined.npy
-      cameras: []                # camera_ids to watch; empty = all (pose is CPU-heavy: pick 1–2)
 #     dog_attack:
 #       enabled: false
 #       model: weights/dog_attack.onnx

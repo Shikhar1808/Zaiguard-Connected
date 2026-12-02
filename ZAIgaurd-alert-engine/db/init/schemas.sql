@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS tier_config (
     id              SERIAL PRIMARY KEY,
     pipeline        TEXT  NOT NULL,
     min_confidence  FLOAT NOT NULL,         -- inclusive lower bound
-    tier            TEXT  NOT NULL          -- "CRITICAL" | "HIGH" | "MEDIUM" | "LOW"
+    tier            TEXT  NOT NULL,         -- "CRITICAL" | "HIGH" | "MEDIUM" | "LOW"
+    UNIQUE (pipeline, min_confidence)
 );
 
 -- ─────────────────────────────────────────────────────────────

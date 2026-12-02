@@ -126,8 +126,14 @@ python scripts/show_recent_alerts.py
 The unit and integration test suite covers all five pipeline layers, database transactions, vector searches, and API endpoints.
 
 ```bash
-# Run full test suite
+# Start the throwaway test databases (from the repo root; tests refuse any other stack)
+docker compose -p zaiguard_e2e -f e2e_tests/docker-compose.e2e.yml up -d --wait
+
+# Run full test suite (from ZAIgaurd-alert-engine/)
 python -m pytest tests/ -v
+
+# Stop and discard them (from the repo root)
+docker compose -p zaiguard_e2e -f e2e_tests/docker-compose.e2e.yml down -v
 ```
 
 ---

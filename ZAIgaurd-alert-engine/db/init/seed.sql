@@ -74,7 +74,7 @@ VALUES
     -- Accident
     ('accident',    0.80, 'HIGH'),
     ('accident',    0.70, 'MEDIUM')
-ON CONFLICT DO NOTHING;
+ON CONFLICT (pipeline, min_confidence) DO NOTHING;
 
 -- ─────────────────────────────────────────────────────────────
 -- Semantic similarity thresholds for Qdrant suppression (Layer 4B)

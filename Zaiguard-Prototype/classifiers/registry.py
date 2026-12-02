@@ -11,6 +11,8 @@ Enable / disable in config/thresholds.yaml:
     extensions:
       classifiers:
         violence: {enabled: true}
+Which cameras run it: `detect:` per camera in config/cameras.yaml
+(inference/classifier_runner.py skips the rest).
 """
 
 from __future__ import annotations
@@ -55,7 +57,6 @@ def _violence(cls: type, cfg: AppConfig):
         mean_path=f.get("feature_mean", "models/feature_mean_combined.npy"),
         std_path=f.get("feature_std", "models/feature_std_combined.npy"),
         camera_labels=_labels(cfg),
-        cameras=f.get("cameras") or [],
     )
 
 
@@ -65,13 +66,12 @@ def _road_accident(cls: type, cfg: AppConfig):
         cfg.thresholds,
         model_path=f.get("model", "models/crash_type_model.onnx"),
         camera_labels=_labels(cfg),
-        cameras=f.get("cameras") or [],
     )
 
 
 REGISTRY: dict[str, ClassifierSpec] = {s.event_type: s for s in (
     ClassifierSpec("unauth_access", "classifiers.unauth_access:UnauthAccessClassifier",
-                   "unauth_access", True, lambda cls, cfg: cls(cfg.schedules, cfg.thresholds)),
+                   "unauth_access", True, lambda cls, cfg: cls(cfg.unauth_schedules(), cfg.thresholds)),
     ClassifierSpec("dog_attack", "classifiers.dog_threat:DogThreatClassifier",
                    "dog_attack", True, _dog),
     ClassifierSpec("violence", "classifiers.violence:ViolenceClassifier",

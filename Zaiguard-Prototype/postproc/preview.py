@@ -91,7 +91,7 @@ class PreviewRenderer:
         self.status_board  = status_board
 
         # Build schedule lookup
-        self._schedules = {s.camera_id: s for s in config.schedules}
+        self._schedules = {s.camera_id: s for s in config.unauth_schedules()}
 
         # Every ENABLED camera known from config — windows are created
         # for all of these up front, even before any frame arrives.
@@ -124,7 +124,8 @@ class PreviewRenderer:
         sched = self._schedules.get(camera_id)
         if sched is None or not sched.restricted:
             return False
-        return not sched.is_allowed_now(datetime.now().hour)
+        now = datetime.now()
+        return not sched.is_allowed_now(now.hour, now.weekday())
 
     def _window_name(self, camera_id: str) -> str:
         return f"Surveillance - {camera_id}"

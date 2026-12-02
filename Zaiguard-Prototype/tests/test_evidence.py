@@ -106,3 +106,24 @@ def test_deduplicator_reads_generic_per_event_settings_and_plans_paths():
     assert d._min_conf("unauth_access") == 0.1
     assert d._min_conf("unknown_type") == 0.5          # default
     assert d._global_cooldown("violence") == 0.0
+
+
+def test_jittery_5fps_camera_keeps_its_clip_frames(tmp_path):
+    rec = ev.EvidenceRecorder(_cfg(), queue.Queue(), threading.Event(), output_dir=str(tmp_path))
+    jitter = [0.0, -0.012, 0.015, -0.02, 0.008, -0.005]
+    for i in range(20):                                   # 4 s; some gaps are just under 200 ms
+        rec.push(_packet(1000 + i * 0.2 + jitter[i % 6], i))
+    assert len(rec._buffers["cam_e"]) >= 19               # the old rule kept about 2/3
+
+
+def test_25fps_camera_is_still_thinned_to_clip_fps(tmp_path):
+    rec = ev.EvidenceRecorder(_cfg(), queue.Queue(), threading.Event(), output_dir=str(tmp_path))
+    for i in range(75):                                   # 3 s at 25 fps, clip_fps 5
+        rec.push(_packet(1000 + i / 25, i))
+    assert 15 <= len(rec._buffers["cam_e"]) <= 17
+
+
+def test_clip_plays_in_real_time():
+    assert abs(ev.playback_fps([0, 0.2, 0.4, 0.6], 5) - 5.0) < 1e-6
+    assert abs(ev.playback_fps([0, 0.5, 1.0], 5) - 2.0) < 1e-6      # 2 fps source isn't sped up
+    assert ev.playback_fps([7.0], 5) == 5 and ev.playback_fps([7.0, 7.0], 5) == 5

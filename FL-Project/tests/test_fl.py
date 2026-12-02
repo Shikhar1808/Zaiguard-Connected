@@ -108,3 +108,11 @@ def test_local_training_and_evaluation():
 
     assert 0.0 <= acc_1 <= 1.0
     assert 0.0 <= f1 <= 1.0
+
+
+def test_default_export_path_points_at_the_prototype(tmp_path):
+    """Checks the path (creating models/fl/ if missing); no model is trained or saved."""
+    from src.fl.fl_server import SaveModelStrategy
+    strategy = SaveModelStrategy(checkpoint_dir=str(tmp_path))
+    repo_root = Path(__file__).resolve().parents[2]
+    assert strategy.prototype_export == repo_root / "Zaiguard-Prototype/models/fl/canine_threat_head.pt"

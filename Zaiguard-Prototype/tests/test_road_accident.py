@@ -7,12 +7,14 @@ and Alert Engine mapping. A fake ONNX session stands in for the model.
 
 from __future__ import annotations
 
+import time
+from collections import deque
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from classifiers.road_accident import RoadAccidentClassifier, preprocess_clip
+from classifiers.road_accident import RoadAccidentClassifier, deceleration, preprocess_clip
 from core.config_loader import ThresholdConfig
 from core.packets import ConfirmedAlert, SceneFeatures, TrackBox, TrackPacket
 from postproc.alert_engine_client import AlertEngineClient
@@ -32,36 +34,42 @@ class FakeSession:
         return [self.logits[None]]
 
 
-def make_clf(logits, **over) -> tuple[RoadAccidentClassifier, FakeSession]:
-    cfg = ThresholdConfig(**{
-        "accident_clip_len": 4, "accident_stride": 2, "accident_score": 0.6,
-        "accident_window": 3, "accident_min_hits": 2, "accident_cooldown_s": 0.0,
-        **over,
-    })
+def make_clf(logits=None, **over) -> RoadAccidentClassifier:
+    cfg = ThresholdConfig(**{"accident_clip_len": 4, "accident_cooldown_s": 999.0, **over})
     clf = RoadAccidentClassifier(cfg, model_path="missing.onnx", camera_labels={"cam_01": "Road"})
-    clf._session = FakeSession(logits)
-    clf.ready.set()
-    return clf, clf._session
+    clf._session = FakeSession(logits) if logits is not None else None
+    return clf
 
 
-def make_packet(i: int, cam: str = "cam_01") -> TrackPacket:
-    car = TrackBox(track_id=7, bbox=[0, 0, 10, 10], bbox_norm=[0, 0, .1, .1], score=.9,
-                   class_id=2, class_label="car", centroid=[5, 5], centroid_norm=[.05, .05],
-                   area_px=100, aspect_ratio=1.0)
-    return TrackPacket(camera_id=cam, frame_id=i, timestamp=1000.0 + i,
-                       frame=np.zeros((48, 64, 3), np.uint8), frame_shape=[48, 64, 3],
-                       tracks=[car], scene_features=SceneFeatures(track_count=1, person_count=0))
+def car(tid: int, x: float, size: int = 40) -> TrackBox:
+    x1 = int(x)
+    return TrackBox(track_id=tid, bbox=[x1, 100, x1 + size, 100 + size], bbox_norm=[0, 0, .1, .1],
+                    score=.9, class_id=2, class_label="car", centroid=[x1 + size // 2, 120],
+                    centroid_norm=[.1, .1], area_px=size * size, aspect_ratio=1.0)
 
 
-CRASH = [-5.0, 5.0, 0.0, 0.0, 0.0]     # p(no_crash) ≈ 0 → crash_type_1
-CALM  = [5.0, -5.0, -5.0, -5.0, -5.0]  # p(no_crash) ≈ 1
+def make_packet(i: int, tracks, cam: str = "cam_01") -> TrackPacket:
+    return TrackPacket(camera_id=cam, frame_id=i, timestamp=1000.0 + i * 0.04,
+                       frame=np.zeros((480, 640, 3), np.uint8), frame_shape=[480, 640, 3],
+                       tracks=tracks, scene_features=SceneFeatures(track_count=len(tracks), person_count=0))
 
 
-def run(clf, n, cam="cam_01"):
-    out = []
-    for i in range(n):
-        out += clf.classify(make_packet(i, cam))
-    return out
+def crash_frames(n_move=12, n_stop=10):
+    """Car 1 drives right at 5 px/frame (125 px/s ≈ 3 box sizes/s) into parked car 2, then stops."""
+    frames = []
+    for i in range(n_move + n_stop):
+        x = 300 + 5 * min(i, n_move)              # contact from ~frame 6 (box 40 px, car 2 at x=360)
+        frames.append([car(1, x), car(2, 360)])
+    return frames
+
+
+def collect(clf, frames, cam="cam_01"):
+    """Synchronous run: trigger on the pipeline thread, type the job immediately."""
+    return [clf.label(job) for i, tr in enumerate(frames)
+            if (job := clf.trigger(make_packet(i, tr, cam)))]
+
+
+RE = [-5.0, 5.0, 0.0, 0.0, 0.0]     # → rear_end
 
 
 def test_preprocess_shape_and_norm():
@@ -70,62 +78,91 @@ def test_preprocess_shape_and_norm():
     assert np.allclose(x[0, 0, :, 0, 0], (1 - np.array([.485, .456, .406])) / np.array([.229, .224, .225]), atol=1e-5)
 
 
-def test_waits_for_full_clip_and_stride():
-    clf, sess = make_clf(CALM)
-    run(clf, 3)
-    assert sess.calls == 0                  # buffer not full
-    run(clf, 5)                             # 8 frames total, stride 2 → inferences at 4, 6, 8
-    assert sess.calls == 3
-    assert sess.last_shape == (1, 4, 3, 224, 224)
+def test_deceleration_measures_braking_in_box_sizes():
+    q = deque([(t * 0.04, 100 + 5 * min(t, 8), 0, 40) for t in range(16)], maxlen=16)
+    assert deceleration(q, 0.5) == 1.0                 # moving ~3 sizes/s, then stopped
+    still = deque([(t * 0.04, 100, 0, 40) for t in range(16)])
+    assert deceleration(still, 0.5) == 0.0             # never moving → no braking
+    assert deceleration(deque(list(q)[:5]), 0.5) == 0.0   # too few samples
 
 
-def test_no_alert_when_calm():
-    clf, _ = make_clf(CALM)
-    assert run(clf, 20) == []
-
-
-def test_fires_after_min_hits_then_cooldown():
-    clf, _ = make_clf(CRASH, accident_cooldown_s=999)
-    alerts = run(clf, 20)
-    assert len(alerts) == 1                 # second hit fires, cooldown blocks the rest
+def test_crash_fires_once_with_type_and_vehicles():
+    clf = make_clf(RE)
+    alerts = collect(clf, crash_frames())
+    assert len(alerts) == 1                            # then cooldown
     a = alerts[0]
     assert a.event_type == "road_accident" and a.track_id == -1
-    assert a.confidence > 0.99
-    assert a.extra["crash_type"] == "crash_type_1"
-    assert a.extra["involved_ids"] == [7]
-    assert a.meta.bbox == [0, 0, 64, 48] and a.meta.camera_label == "Road"
+    assert a.extra["crash_type"] == "rear_end" and a.extra["involved_ids"] == [1, 2]
+    assert a.confidence >= 0.6 and a.meta.camera_label == "Road"
+    assert a.meta.bbox[0] >= 300 and a.meta.bbox[2] == 400    # union of the two cars, not full frame
+    assert clf._session.last_shape == (1, 4, 3, 224, 224)
 
 
-def test_camera_filter():
-    clf, sess = make_clf(CRASH)
-    clf.cameras = {"other"}
-    assert run(clf, 20) == [] and sess.calls == 0
+def test_normal_traffic_does_not_fire():
+    clf = make_clf(RE)
+    # two cars driving side by side, touching, never braking
+    frames = [[car(1, 100 + 5 * i), car(2, 130 + 5 * i)] for i in range(30)]
+    assert collect(clf, frames) == [] and clf._session.calls == 0
+    # a car braking alone (traffic light) — no contact
+    frames = [[car(3, 100 + 5 * min(i, 10)), car(4, 500)] for i in range(30)]
+    assert collect(clf, frames) == []
 
 
-def test_disabled_without_model():
-    clf = RoadAccidentClassifier(ThresholdConfig(), model_path="missing.onnx")
-    clf.setup()
-    assert clf.ready.is_set() and clf.classify(make_packet(0)) == []
+def test_without_model_type_is_unknown():
+    clf = make_clf(None)
+    a = collect(clf, crash_frames())[0]
+    assert a.extra["crash_type"] == "unknown" and "class_probs" not in a.extra
+
+
+def test_classify_returns_worker_alerts():
+    clf = make_clf(None)
+    clf.setup()                                        # starts the worker; missing model file is fine
+    clf._session = FakeSession(RE)
+    out = []
+    for i, tr in enumerate(crash_frames()):
+        out += clf.classify(make_packet(i, tr))
+    for _ in range(50):
+        if out:
+            break
+        time.sleep(0.05)
+        out += clf.classify(make_packet(99, []))
+    clf.teardown()
+    assert len(out) == 1 and out[0].extra["crash_type"] == "rear_end"
 
 
 def test_alert_engine_mapping():
-    clf, _ = make_clf(CRASH)
-    c = run(clf, 20)[0]
+    c = collect(make_clf(RE), crash_frames())[0]
     confirmed = ConfirmedAlert(alert_id="x" * 36, camera_id=c.camera_id, timestamp=c.timestamp,
                                ts_iso="t", event_type=c.event_type, track_id=c.track_id,
                                confidence=c.confidence, meta=c.meta, extra=c.extra)
     payload = AlertEngineClient()._map_to_raw_event(confirmed)
     assert payload["pipeline"] == "accident"
-    assert payload["involved_ids"] == [7]
-    assert payload["pipeline_features"]["crash_type"] == "crash_type_1"
+    assert payload["involved_ids"] == [1, 2]
+    assert payload["pipeline_features"]["crash_type"] == "rear_end"
 
 
 @pytest.mark.skipif(not MODEL.exists(), reason="crash_type_model.onnx not present")
-def test_real_model_runs():
-    clf = RoadAccidentClassifier(ThresholdConfig(), model_path=str(MODEL))
+def test_real_model_types_a_triggered_crash():
+    clf = RoadAccidentClassifier(ThresholdConfig(accident_cooldown_s=999.0), model_path=str(MODEL))
     clf.setup()
     assert clf._session is not None
-    for i in range(32):
-        clf.classify(make_packet(i))
-    probs = clf._infer("cam_01")
-    assert probs.shape == (5,) and abs(probs.sum() - 1) < 1e-4
+    frames = [[car(1, 300)], ] * 20 + crash_frames()
+    alerts = collect(clf, frames)
+    clf.teardown()
+    assert len(alerts) == 1
+    probs = alerts[0].extra["class_probs"]
+    assert set(probs) == {"sideswipe", "rear_end", "single", "head_on", "t_bone"}
+    assert abs(sum(probs.values()) - 1) < 1e-3
+
+
+def test_cars_already_touching_then_braking_is_traffic_not_a_crash():
+    clf = make_clf(RE)
+    # bumper to bumper on screen from the start, one brakes → queue, not a new impact
+    frames = [[car(1, 300 + 5 * min(i, 12)), car(2, 330 + 5 * min(i, 12))] for i in range(30)]
+    assert collect(clf, frames) == []
+
+
+def test_no_trigger_before_type_clip_is_full():
+    clf = make_clf(RE, accident_clip_len=64)          # buffer never fills in 22 frames
+    assert collect(clf, crash_frames()) == []
+    assert clf._last_alert == {}                       # cooldown not burnt either

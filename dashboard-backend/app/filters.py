@@ -16,6 +16,11 @@ ALERT_COLUMNS = """
     operator_action, action_at
 """
 
+# Rows are stamped by the camera, engine or database clock, which can run ahead
+# of ours; without this, the newest rows look like the future and go uncounted.
+# shortcut: covers up to 1 min of clock difference; beyond that, sync the clocks (NTP)
+CLOCK_SKEW = timedelta(minutes=1)
+
 STATUS_SQL = {
     "pending": "operator_action IS NULL",
     "confirmed": "operator_action = 'confirmed'",
@@ -28,6 +33,12 @@ STATUS_SQL = {
 class TimeRange:
     start: datetime
     end: datetime
+    rolling: bool = False      # ends "now" rather than at a time the user chose
+
+    @property
+    def until(self) -> datetime:
+        """Upper bound for SQL filters (`end` stays exact for spans and labels)."""
+        return self.end + CLOCK_SKEW if self.rolling else self.end
 
     @property
     def span(self) -> timedelta:
@@ -71,7 +82,7 @@ def time_range(
         s, e = now - RANGES[range], now
     if s >= e:
         raise HTTPException(422, "'from' must be before 'to'")
-    return TimeRange(s, e)
+    return TimeRange(s, e, rolling=not end)
 
 
 def display_tz(tz: str = Query("UTC", description="IANA timezone for hour/day grouping")) -> str:
@@ -105,7 +116,7 @@ def alert_where(tr: TimeRange | None, pipeline: str | None = None, tier: str | N
                 camera: str | None = None, status: str | None = None, q: str | None = None) -> Where:
     w = Where()
     if tr:
-        w.add("timestamp >= ?", tr.start).add("timestamp <= ?", tr.end)
+        w.add("timestamp >= ?", tr.start).add("timestamp <= ?", tr.until)
     if pipeline:
         w.add("pipeline = ANY(?)", pipeline.split(","))
     if tier:

@@ -9,9 +9,20 @@ Usage anywhere in the codebase:
     db_url = settings.database_url
 """
 
+import logging
+import os
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Some installers (PostgreSQL on Windows) set CURL_CA_BUNDLE to a file that
+# doesn't exist; `requests` then fails every HTTPS call, so the sentence model
+# can't download and semantic suppression silently turns off (tracker A6).
+_ca_bundle = os.environ.get("CURL_CA_BUNDLE")
+if _ca_bundle and not os.path.exists(_ca_bundle):
+    os.environ.pop("CURL_CA_BUNDLE")
+    logging.getLogger(__name__).warning(
+        "Ignoring CURL_CA_BUNDLE=%s (file missing) — using the default CA store", _ca_bundle)
 
 
 class Settings(BaseSettings):

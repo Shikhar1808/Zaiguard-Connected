@@ -17,6 +17,7 @@ OUTPUT_ZIP = FL_ROOT / "zaiguard_fl_client_node.zip"
 INCLUDED_ITEMS = [
     "run_fl_client.py",
     "configs/fl_config.yaml",
+    "src/__init__.py",
     "src/fl/__init__.py",
     "src/fl/fl_client.py",
     "src/fl/models.py",

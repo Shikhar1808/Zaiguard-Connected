@@ -36,6 +36,7 @@ def test_federated_multi_client_subprocess(tmp_path):
         "--rounds", "2",
         "--min-clients", "2",
         "--checkpoints", str(ckpt_dir),
+        "--export-path", str(tmp_path / "canine_threat_head.pt"),   # never the real edge model
     ]
     server_proc = subprocess.Popen(server_cmd, cwd=str(FL_ROOT))
     time.sleep(2.5)  # Wait for gRPC server to bind

@@ -8,8 +8,11 @@ dependencies = [
     "opencv-python>=4.9",
     "numpy>=1.26",
     "pyyaml>=6.0",
-    # Inference
-    "onnxruntime>=1.17",
+    # Inference: exactly ONE onnxruntime package per machine — installing both
+    # lets the CPU wheel overwrite the GPU one (GPU then never used).
+    # CUDA/cuDNN come as pip wheels with the [cuda,cudnn] extra.
+    "onnxruntime-gpu[cuda,cudnn]>=1.24.3; sys_platform != 'darwin' and python_version >= '3.11'",
+    "onnxruntime>=1.17; sys_platform == 'darwin' or python_version < '3.11'",
     # Detection + Tracking
     "ultralytics>=8.3",
     "supervision>=0.26.0",
@@ -20,7 +23,6 @@ dependencies = [
     "pydantic>=2.11",
     "loguru>=0.7",
     "requests>=2.31",
-    "onnxruntime-gpu>=1.24.3",
     "onnx>=1.22.0",
     "onnxslim>=0.1.94",
 ]

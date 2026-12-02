@@ -17,6 +17,7 @@ import sys
 from core.config_loader import load_config
 from core.logger import log, setup_logging
 from core.pipeline import Pipeline
+from core.power import disable_power_throttling
 
 
 def parse_args() -> argparse.Namespace:
@@ -30,6 +31,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     setup_logging(args.log)
+    disable_power_throttling()
 
     log.info("Loading config from: {}", args.config)
     try:

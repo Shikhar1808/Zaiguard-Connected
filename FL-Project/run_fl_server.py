@@ -42,6 +42,8 @@ def main() -> None:
     parser.add_argument("--rounds", type=int, default=None, help="Number of federated rounds")
     parser.add_argument("--min-clients", type=int, default=None, help="Minimum clients required per round")
     parser.add_argument("--checkpoints", default="checkpoints", help="Directory to save model checkpoints")
+    parser.add_argument("--export-path", default=None,
+                        help="Where the edge model is written each round (default: config prototype_export_path)")
     args = parser.parse_args()
 
     # Load defaults from config if available
@@ -84,6 +86,8 @@ def main() -> None:
         min_fit_clients=min_clients,
         min_available_clients=min_clients,
         checkpoint_dir=ckpt_dir,
+        prototype_export_path=args.export_path or server_cfg.get(
+            "prototype_export_path", "Zaiguard-Prototype/models/fl/canine_threat_head.pt"),
     )
 
 

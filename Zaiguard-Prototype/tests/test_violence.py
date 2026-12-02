@@ -111,6 +111,15 @@ def test_no_alert_when_runs_are_broken():
     assert run_frames(clf, 31 + 12, tracks) == []
 
 
+def test_waits_for_a_frame_with_people_before_firing():
+    tracks = [person(1, 90, 0, 110, 100), person(2, 190, 0, 210, 100)]
+    clf = make_clf([0.9] * 20)
+    empty = [a for i in range(36) if (a := clf.process(packet(i, [])))]
+    assert empty == []                               # run is long enough, but nobody in frame
+    a = clf.process(packet(36, tracks))
+    assert a is not None and a.extra["involved_ids"] == [1, 2]
+
+
 def test_pose_skipped_without_persons():
     clf = make_clf([0.1] * 5)
     clf.detect_poses = lambda frame: pytest.fail("pose must not run on frames without people")
@@ -153,3 +162,10 @@ def test_real_gru_loads_and_scores():
         assert 0.0 <= p <= 1.0
     finally:
         clf.teardown()
+
+
+def test_below_min_confidence_does_not_start_cooldown():
+    tracks = [person(1, 90, 0, 110, 100), person(2, 190, 0, 210, 100)]
+    clf = make_clf([0.52] * 6 + [0.9] * 6, violence_min_confidence=0.6)
+    alerts = run_frames(clf, 31 + 12, tracks)
+    assert len(alerts) == 1 and alerts[0].confidence == 0.9   # the weak run didn't block the strong one
